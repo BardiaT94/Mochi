@@ -30,9 +30,44 @@ pub fn socket_path() -> PathBuf {
     dir.join(format!("{}-{uid}-{display}.sock", crate::mochi::BIN))
 }
 
-/// Hand `paths` to the Maia listening at `sock`. True when it took them.
+/// Hand `paths` to the Maia listening at `sock`, with the activation token this launch
+/// was given. True when it took them.
 pub fn forward_to(sock: &Path, paths: &[PathBuf]) -> bool {
-    forward(sock, &if paths.is_empty() { Request::Focus } else { Request::Open(paths.to_vec()) })
+    forward_with(sock, &if paths.is_empty() { Request::Focus } else { Request::Open(paths.to_vec()) }, launch_token().as_deref())
+}
+
+/// The token the program that started this launch handed it to bring a window forward
+/// with (Wayland's xdg-activation, X11's startup notification).
+pub fn launch_token() -> Option<String> {
+    ["XDG_ACTIVATION_TOKEN", "DESKTOP_STARTUP_ID"].iter().find_map(|k| std::env::var(k).ok().filter(|t| !t.is_empty()))
+}
+
+/// The newest token a request came with, until the window uses it to come forward.
+static TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub fn set_token(t: Option<String>) {
+    if let Some(t) = t.filter(|t| !t.is_empty()) {
+        *TOKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
+    }
+}
+
+pub fn take_token() -> Option<String> {
+    TOKEN.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// The `token` record of a message, if it has one.
+pub fn token_of(msg: &[u8]) -> Option<String> {
+    let mut it = msg.split(|b| *b == 0);
+    while let Some(kind) = it.next() {
+        if kind.is_empty() {
+            continue;
+        }
+        let value = it.next()?;
+        if kind == b"token" && !value.is_empty() {
+            return Some(String::from_utf8_lossy(value).into_owned());
+        }
+    }
+    None
 }
 
 /// A request as the socket carries it: kind and value pairs, each ended by a nul.
@@ -55,10 +90,22 @@ pub fn encode(r: &Request) -> Vec<u8> {
 
 /// Hand `r` to the Maia listening at `sock`. True when it took it.
 pub fn forward(sock: &Path, r: &Request) -> bool {
+    forward_with(sock, r, None)
+}
+
+/// `forward`, with a token for the window to come forward with.
+pub fn forward_with(sock: &Path, r: &Request, token: Option<&str>) -> bool {
     let Ok(mut s) = UnixStream::connect(sock) else { return false };
     let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
-    let msg = encode(r);
+    let mut msg = vec![];
+    // Ahead of the request: a window that reads it has the token before it acts.
+    if let Some(t) = token.filter(|t| !t.is_empty() && !t.contains('\0')) {
+        msg.extend_from_slice(b"token\0");
+        msg.extend_from_slice(t.as_bytes());
+        msg.push(0);
+    }
+    msg.extend(encode(r));
     if s.write_all(&msg).is_err() || s.shutdown(std::net::Shutdown::Write).is_err() {
         return false;
     }
@@ -127,6 +174,7 @@ pub fn serve(listener: UnixListener, tx: Sender<Request>, wake: impl Fn() + Send
                 continue;
             }
             if let Some(r) = parse(&msg) {
+                set_token(token_of(&msg));
                 if tx.send(r).is_err() {
                     return;
                 }

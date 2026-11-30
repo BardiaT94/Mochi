@@ -95,6 +95,7 @@ mod project;
 mod projects;
 mod fm1;
 mod quickopen;
+mod raise;
 // Mochi: the README card is not drawn.
 #[allow(dead_code)]
 mod readme;
@@ -253,7 +254,7 @@ fn main() {
             "--fm1" => {
                 let sock = single::socket_path();
                 let address = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or_default();
-                if !fm1::headless(&address, &sock, |r| fm1::open_window(r, &sock)) {
+                if !fm1::headless(&address, &sock, |r, t| fm1::open_window(r, t, &sock)) {
                     eprintln!("maia: no session bus, or a window already answers for the file manager");
                     std::process::exit(1);
                 }

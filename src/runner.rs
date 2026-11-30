@@ -150,6 +150,15 @@ fn create_gl(el: &ActiveEventLoop, o: &Options) -> Gl {
     {
         attrs = winit::platform::x11::WindowAttributesExtX11::with_name(attrs, o.app_id, o.app_id);
     }
+    // The token of the click that started this window (a browser's "Show in folder"),
+    // so the compositor brings it forward; programs started from the window don't get it.
+    {
+        use winit::platform::startup_notify::{EventLoopExtStartupNotify as _, WindowAttributesExtStartupNotify as _};
+        if let Some(t) = el.read_token_from_env() {
+            attrs = attrs.with_activation_token(t);
+        }
+        winit::platform::startup_notify::reset_activation_token_env();
+    }
     let template = glutin::config::ConfigTemplateBuilder::new().prefer_hardware_accelerated(None).with_depth_size(0).with_stencil_size(0).with_transparency(false);
     let (window, config) = glutin_winit::DisplayBuilder::new()
         .with_preference(glutin_winit::ApiPreference::FallbackEgl)
@@ -224,6 +233,10 @@ impl Runner {
         };
         let mut out = self.ctx.run_pass(input, |ctx| app.frame(ctx));
         for (_, vo) in out.viewport_output {
+            // Asked forward by another app: with its token, and the compositor's own way.
+            if vo.commands.iter().any(|c| matches!(c, egui::ViewportCommand::Focus)) {
+                crate::raise::raise(window, crate::single::take_token());
+            }
             let mut actions = Default::default();
             egui_winit::process_viewport_commands(&self.ctx, &mut self.viewport, vo.commands, window, &mut actions);
         }

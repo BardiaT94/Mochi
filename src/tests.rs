@@ -8886,7 +8886,7 @@ fn file_manager1_without_a_window() {
     let (done_tx, done) = std::sync::mpsc::channel();
     let (a, w) = (addr.clone(), window.clone());
     std::thread::spawn(move || {
-        let ok = headless(&a, &w, |r| opened_tx.send(format!("{r:?}")).unwrap());
+        let ok = headless(&a, &w, |r, _| opened_tx.send(format!("{r:?}")).unwrap());
         let _ = done_tx.send(ok);
     });
     let gdbus = |args: &[&str]| std::process::Command::new("gdbus").args(["call", "--address", &addr, "--dest", NAME, "--object-path", "/org/freedesktop/FileManager1", "--method"]).args(args).output().unwrap();
@@ -14932,4 +14932,35 @@ fn search_finds_folders_and_ranks_whole_words() {
     pump(&mut t, &stats);
     assert!(t.view.iter().all(|&i| !t.entries[i as usize].is_dir));
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// "Show in folder" brings the window forward with the browser's activation token: it
+/// comes as ShowItems' second argument and crosses the single-instance socket ahead of
+/// the request, which reads the same with it or without.
+#[test]
+fn show_in_folder_keeps_the_activation_token() {
+    use crate::fm1::{put_str, startup_id};
+    use crate::single::{Request, claim_at, forward_with, parse, serve, take_token, token_of};
+    let mut uris = vec![];
+    put_str(&mut uris, "file:///home/u/Downloads/a.pdf");
+    let mut body = (uris.len() as u32).to_le_bytes().to_vec();
+    body.extend_from_slice(&uris);
+    let mut no_token = body.clone();
+    put_str(&mut body, "niri-token-42");
+    assert_eq!(startup_id(&body).as_deref(), Some("niri-token-42"));
+    put_str(&mut no_token, "");
+    assert_eq!(startup_id(&no_token), None);
+    let mut msg = b"token\0t1\0".to_vec();
+    msg.extend(crate::single::encode(&Request::Show(vec!["/d/a.pdf".into()])));
+    assert_eq!(token_of(&msg).as_deref(), Some("t1"));
+    assert_eq!(parse(&msg), Some(Request::Show(vec!["/d/a.pdf".into()])));
+    let dir = std::env::temp_dir().join(format!("mochi-token-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let sock = dir.join("s.sock");
+    let (tx, rx) = std::sync::mpsc::channel();
+    serve(claim_at(&sock).unwrap(), tx, || {});
+    assert!(forward_with(&sock, &Request::Show(vec!["/d/b.pdf".into()]), Some("t2")));
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(Request::Show(vec!["/d/b.pdf".into()])));
+    assert_eq!(take_token().as_deref(), Some("t2"));
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -373,9 +373,19 @@ pub fn request(m: &Msg) -> Option<Request> {
     }
 }
 
+/// The activation token a call came with: the second argument of ShowItems and its kin,
+/// which the app that asked made from the click, so the window may come forward with it.
+pub fn startup_id(body: &[u8]) -> Option<String> {
+    let mut c = Cur { b: body, at: 0 };
+    let len = c.u32()?;
+    c.at = c.at.checked_add(len as usize)?;
+    c.str().filter(|s| !s.is_empty())
+}
+
 /// Answer calls on `bus` until it closes, handing what they ask to `tx`.
 pub fn answer(bus: Bus, tx: Sender<Request>, wake: impl Fn()) {
-    serve_calls(bus, |r| {
+    serve_calls(bus, |r, token| {
+        crate::single::set_token(token);
         let sent = tx.send(r).is_ok();
         wake();
         sent
@@ -385,7 +395,7 @@ pub fn answer(bus: Bus, tx: Sender<Request>, wake: impl Fn()) {
 /// Answer calls on `bus`, those kept while the name was asked for first, until it closes
 /// or the name is taken away. `take` is handed what a call asks of a window, and says
 /// whether it was taken.
-fn serve_calls(mut bus: Bus, mut take: impl FnMut(Request) -> bool) {
+fn serve_calls(mut bus: Bus, mut take: impl FnMut(Request, Option<String>) -> bool) {
     for m in std::mem::take(&mut bus.pending) {
         if !one_call(&mut bus, m, &mut take) {
             return;
@@ -399,7 +409,7 @@ fn serve_calls(mut bus: Bus, mut take: impl FnMut(Request) -> bool) {
 }
 
 /// Answer one message; false when there is nothing more to answer.
-fn one_call(bus: &mut Bus, m: Msg, take: &mut impl FnMut(Request) -> bool) -> bool {
+fn one_call(bus: &mut Bus, m: Msg, take: &mut impl FnMut(Request, Option<String>) -> bool) -> bool {
     if m.kind == 4 && m.member == "NameLost" && strings_one(&m.body).as_deref() == Some(NAME) {
         return false;
     }
@@ -419,7 +429,7 @@ fn one_call(bus: &mut Bus, m: Msg, take: &mut impl FnMut(Request) -> bool) -> bo
         ("org.freedesktop.DBus.Properties", _) => bus.error(&m, "org.freedesktop.DBus.Error.UnknownProperty", "No such property"),
         _ => match request(&m) {
             Some(r) => {
-                if take(r) { bus.reply(&m, "", &[]) } else { bus.error(&m, "org.freedesktop.DBus.Error.Failed", "Mochi is closing") }
+                if take(r, startup_id(&m.body)) { bus.reply(&m, "", &[]) } else { bus.error(&m, "org.freedesktop.DBus.Error.Failed", "Mochi is closing") }
             }
             None => bus.error(&m, "org.freedesktop.DBus.Error.UnknownMethod", "No such method"),
         },
@@ -437,15 +447,15 @@ fn strings_one(body: &[u8]) -> Option<String> {
 /// what does goes to the window over the single-instance socket, and when there is none,
 /// `open_window` starts one. A window takes the name over once it opens, and this goes;
 /// so does one left five minutes with nothing to answer.
-pub fn headless(address: &str, sock: &Path, open_window: impl Fn(&Request)) -> bool {
+pub fn headless(address: &str, sock: &Path, open_window: impl Fn(&Request, Option<&str>)) -> bool {
     let Some(mut bus) = Bus::connect(address) else { return false };
     if !bus.own_until_wanted(NAME) {
         return false;
     }
     let _ = bus.s.set_read_timeout(Some(std::time::Duration::from_secs(300)));
-    serve_calls(bus, |r| {
-        if !crate::single::forward(sock, &r) {
-            open_window(&r);
+    serve_calls(bus, |r, token| {
+        if !crate::single::forward_with(sock, &r, token.as_deref()) {
+            open_window(&r, token.as_deref());
         }
         true
     });
@@ -455,14 +465,19 @@ pub fn headless(address: &str, sock: &Path, open_window: impl Fn(&Request)) -> b
 /// A window of Maia's own, started for `r` when no window was there to take it: the
 /// paths as a launch's (files shown in their folder), and properties asked for once it
 /// listens.
-pub fn open_window(r: &Request, sock: &Path) {
+pub fn open_window(r: &Request, token: Option<&str>, sock: &Path) {
     use std::os::unix::process::CommandExt;
     let paths: &[PathBuf] = match r {
         Request::Open(p) | Request::Show(p) | Request::Properties(p) => p,
         Request::Focus => &[],
     };
     let Ok(exe) = std::env::current_exe() else { return };
-    let started = std::process::Command::new(exe).arg("--").args(paths).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).process_group(0).spawn();
+    let mut cmd = std::process::Command::new(exe);
+    // The new window comes forward with the token of the click that asked for it.
+    if let Some(t) = token {
+        cmd.env("XDG_ACTIVATION_TOKEN", t);
+    }
+    let started = cmd.arg("--").args(paths).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).process_group(0).spawn();
     if started.is_ok() && matches!(r, Request::Properties(_)) {
         let at = std::time::Instant::now();
         while at.elapsed() < std::time::Duration::from_secs(10) && !crate::single::forward(sock, r) {
