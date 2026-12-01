@@ -4,7 +4,8 @@
 //! programs (vim, htop, less) rely on.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, RwLock};
 
 use vte::{Params, Perform};
 
@@ -24,6 +25,9 @@ pub const WIDE: u32 = 1 << 28;
 pub const SPACER: u32 = 1 << 29;
 /// Part of a hyperlink (OSC 8): its address is in the row's `links`.
 pub const LINK: u32 = 1 << 30;
+/// Mochi: the character has combining marks or a joiner after it, so the 21 bits hold
+/// the number of the whole cluster in `CLUSTERS` instead of the character.
+pub const MARKED: u32 = 1 << 31;
 pub const STYLE: u32 = BOLD | DIM | ITALIC | UNDERLINE | INVERSE | STRIKE | HIDDEN;
 const CHAR: u32 = (1 << 21) - 1;
 
@@ -48,7 +52,21 @@ impl Cell {
     pub const BLANK: Cell = Cell { c: ' ' as u32, fg: DEFAULT, bg: DEFAULT };
 
     pub fn ch(self) -> char {
+        if self.c & MARKED != 0 {
+            return CLUSTERS.read().ok().and_then(|k| k.all.get((self.c & CHAR) as usize)?.chars().next()).unwrap_or(' ');
+        }
         char::from_u32(self.c & CHAR).unwrap_or(' ')
+    }
+
+    /// Mochi: the character with the marks drawn with it.
+    pub fn push_to(self, s: &mut String) {
+        if self.c & MARKED != 0 {
+            if let Some(k) = CLUSTERS.read().ok().and_then(|k| k.all.get((self.c & CHAR) as usize).cloned()) {
+                s.push_str(&k);
+                return;
+            }
+        }
+        s.push(self.ch());
     }
 
     pub fn flags(self) -> u32 {
@@ -57,7 +75,7 @@ impl Cell {
 
     /// Nothing to see: a space with no background or line through it.
     fn empty(self) -> bool {
-        self.c & (CHAR | INVERSE | UNDERLINE | STRIKE) == ' ' as u32 && self.bg == DEFAULT
+        self.c & (CHAR | MARKED | INVERSE | UNDERLINE | STRIKE) == ' ' as u32 && self.bg == DEFAULT
     }
 }
 
@@ -204,10 +222,50 @@ const LINES: [char; 31] = [
     '◆', '▒', '␉', '␌', '␍', '␊', '°', '±', '␤', '␋', '┘', '┐', '┌', '└', '┼', '⎺', '⎻', '─', '⎼', '⎽', '├', '┤', '┴', '┬', '│', '≤', '≥', 'π', '≠', '£', '·',
 ];
 
-/// Combining marks and joiners: drawn with the character before them, which is all the
-/// grid can do with them.
+/// Characters that take no cell and are not drawn: zero-width space, direction marks,
+/// variation selectors.
 fn zero_width(c: char) -> bool {
-    matches!(c as u32, 0x300..=0x36F | 0x200B..=0x200F | 0xFE00..=0xFE0F | 0x20D0..=0x20FF | 0x7F)
+    matches!(c as u32, 0x200B | 0x200E | 0x200F | 0xFE00..=0xFE0F | 0x7F)
+}
+
+/// Mochi: combining marks (Latin accents, Persian and Arabic vowel signs, Hebrew points)
+/// and the joiners (ZWNJ, ZWJ). They take no cell, as programs count them, and are kept
+/// with the character before them: Persian needs its ZWNJ to join letters right.
+fn mark(c: char) -> bool {
+    matches!(c as u32,
+        0x300..=0x36F | 0x20D0..=0x20FF | 0x200C | 0x200D
+        | 0x591..=0x5BD | 0x5BF | 0x5C1 | 0x5C2 | 0x5C4 | 0x5C5 | 0x5C7
+        | 0x610..=0x61A | 0x64B..=0x65F | 0x670 | 0x6D6..=0x6DC | 0x6DF..=0x6E4 | 0x6E7 | 0x6E8 | 0x6EA..=0x6ED
+        | 0x8D3..=0x8E1 | 0x8E3..=0x8FF)
+}
+
+/// Mochi: every character-with-marks the terminals have shown, each kept once, so a cell
+/// stays 8 bytes and is copied, shifted and rewrapped like any other.
+#[derive(Default)]
+struct Clusters {
+    all: Vec<Arc<str>>,
+    ids: HashMap<Arc<str>, u32>,
+}
+
+static CLUSTERS: LazyLock<RwLock<Clusters>> = LazyLock::new(Default::default);
+
+/// The number of cluster `s`, or `None` once there are too many (marks then go unseen).
+fn cluster_id(s: &str) -> Option<u32> {
+    if let Some(&id) = CLUSTERS.read().ok()?.ids.get(s) {
+        return Some(id);
+    }
+    let mut k = CLUSTERS.write().ok()?;
+    if let Some(&id) = k.ids.get(s) {
+        return Some(id);
+    }
+    if k.all.len() >= 1 << 16 {
+        return None;
+    }
+    let id = k.all.len() as u32;
+    let s: Arc<str> = s.into();
+    k.all.push(s.clone());
+    k.ids.insert(s, id);
+    Some(id)
 }
 
 impl Screen {
@@ -315,7 +373,7 @@ impl Screen {
             let from = if n == a.0 { a.1 } else { 0 };
             let to = if n == b.0 { b.1 + 1 } else { usize::MAX };
             let start = s.len();
-            s.extend(row.cells.iter().take(to).skip(from).filter(|c| c.flags() & SPACER == 0).map(|c| c.ch()));
+            row.cells.iter().take(to).skip(from).filter(|c| c.flags() & SPACER == 0).for_each(|c| c.push_to(&mut s));
             if !row.wrapped || n == b.0 {
                 s.truncate(start + s[start..].trim_end().len());
                 if n != b.0 {
@@ -352,7 +410,7 @@ impl Screen {
                     continue;
                 }
                 at.push(Spot { byte: text.len() as u32, n, x: x as u16, w: if c.flags() & WIDE != 0 { 2 } else { 1 } });
-                text.push(c.ch());
+                c.push_to(text);
             }
             // A row kept in the scrollback lost the blanks it ended in, which were text.
             if row.wrapped && n < b {
@@ -843,11 +901,34 @@ fn color(p: &[u16], it: &mut vte::ParamsIter) -> Option<u16> {
     }
 }
 
+impl Screen {
+    /// Mochi: put mark `m` on the character just written (the cursor's cell while it waits
+    /// at the edge). A cluster stops growing at 32 bytes, so endless marks cost nothing.
+    fn add_mark(&mut self, m: char) {
+        let y = self.cur.y;
+        let Some(x) = (if self.wrap_next { Some(self.cur.x) } else { self.cur.x.checked_sub(1) }) else { return };
+        let cells = &mut self.row(y).cells;
+        let Some(&c) = cells.get(x) else { return };
+        let x = if c.flags() & SPACER != 0 && x > 0 { x - 1 } else { x };
+        let c = cells[x];
+        let mut s = String::new();
+        c.push_to(&mut s);
+        if s.len() + m.len_utf8() > 32 {
+            return;
+        }
+        s.push(m);
+        if let Some(id) = cluster_id(&s) {
+            cells[x].c = c.flags() | MARKED | id;
+        }
+    }
+}
+
 impl Perform for Screen {
     fn print(&mut self, c: char) {
         let c = match c {
             '`'..='~' if self.cur.lines => LINES[c as usize - 0x60],
             c if zero_width(c) => return,
+            c if mark(c) => return self.add_mark(c),
             c => c,
         };
         let w = crate::inspector::char_cols(c);

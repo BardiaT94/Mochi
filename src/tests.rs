@@ -9327,7 +9327,58 @@ fn terminal_wide_characters() {
     assert_eq!(vt_rows(&t), ["abcd", "漢"]);
     assert_eq!(t.screen.cursor(), (2, 1));
     // Combining marks don't take a cell.
-    assert_eq!(vt_rows(&vt(5, 1, "e\u{301}x".as_bytes())), ["ex"]);
+    assert_eq!(vt_rows(&vt(5, 1, "e\u{301}x".as_bytes())), ["e\u{301}x"]);
+}
+
+#[test]
+fn terminal_keeps_marks_with_their_letter() {
+    // Marks and joiners take no cell, as programs count them, and stay with their letter.
+    let t = vt(10, 1, "e\u{301}x".as_bytes());
+    assert_eq!((vt_rows(&t)[0].as_str(), t.screen.cursor()), ("e\u{301}x", (2, 0)));
+    // تقریباً (a vowel sign on its last letter) and می‌روم (a ZWNJ inside).
+    let fa = "\u{62A}\u{642}\u{631}\u{6CC}\u{628}\u{627}\u{64B} \u{645}\u{6CC}\u{200C}\u{631}\u{648}\u{645}";
+    let t = vt(20, 1, fa.as_bytes());
+    assert_eq!((vt_rows(&t)[0].as_str(), t.screen.cursor()), (fa, (12, 0)));
+    assert_eq!(vt_cell(&t, 5, 0).ch(), '\u{627}');
+    // Written over, a letter loses its marks; a mark at the start of a row has no letter.
+    assert_eq!(vt_rows(&vt(10, 1, "a\u{301}\x1b[1Gb".as_bytes())), ["b"]);
+    assert_eq!(vt_rows(&vt(10, 1, "\u{301}a".as_bytes())), ["a"]);
+    // One waiting at the edge goes on the last cell.
+    assert_eq!(vt_rows(&vt(3, 2, "abc\u{301}d".as_bytes())), ["abc\u{301}", "d"]);
+}
+
+#[test]
+fn terminal_lays_persian_rows_right_to_left() {
+    let row = |s: &str| {
+        let t = vt(40, 1, s.as_bytes());
+        let cells = t.screen.line(t.screen.view_line(0)).unwrap().cells.clone();
+        let end = cells.iter().rposition(|c| c.ch() != ' ').map_or(0, |i| i + 1);
+        (crate::terminal::bidi_row(&cells[..end]), cells)
+    };
+    // Each piece: the text egui gets and its columns.
+    let pieces = |s: &str| {
+        let (l, cells) = row(s);
+        l.map(|l| l.pieces.iter().map(|p| (p.text(&cells), p.from, p.to)).collect::<Vec<_>>())
+    };
+    let (salam, donya) = ("\u{633}\u{644}\u{627}\u{645}", "\u{62F}\u{646}\u{6CC}\u{627}");
+    assert_eq!(pieces("plain text"), None);
+    // A Persian line (سلام abc دنیا.) reads from the right; its bullet keeps its place.
+    let line = format!("\u{2022} {salam} abc {donya}.");
+    let (l, _) = row(&line);
+    assert_eq!(l.unwrap().order, [0, 1, 15, 14, 13, 12, 11, 10, 7, 8, 9, 6, 5, 4, 3, 2]);
+    assert_eq!(pieces(&line), Some(vec![(format!(".{donya} abc {salam}"), 2, 16)]));
+    // Brackets face the text they hold.
+    assert_eq!(pieces(&format!("({salam})")), Some(vec![(format!("({salam})"), 0, 6)]));
+    assert_eq!(pieces(&format!("a ({salam}) b")), Some(vec![(format!("a ({salam}) b"), 0, 10)]));
+    // In an English line, the Persian words between keep it left to right.
+    assert_eq!(pieces(&format!("see {salam} {donya} now")), Some(vec![(format!("see {donya} {salam} now"), 0, 17)]));
+    // Persian digits read left to right; egui turns them round with the letters.
+    assert_eq!(pieces("\u{633}\u{627}\u{644} \u{6F1}\u{6F4}"), Some(vec![("\u{6F4}\u{6F1} \u{633}\u{627}\u{644}".to_string(), 0, 6)]));
+    // Columns (two spaces or more, box lines) are laid each on its own.
+    let (l, _) = row(&format!("{salam}  \u{2502} ab"));
+    let l = l.unwrap();
+    assert_eq!((l.pieces.len(), l.pieces[0].to), (1, 4));
+    assert_eq!(&l.order[4..], [4, 5, 6, 7, 8, 9]);
 }
 
 #[test]

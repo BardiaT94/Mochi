@@ -1069,40 +1069,63 @@ pub fn pane(app: &mut App, ui: &mut Ui, full: Rect, above: f32) {
             let top = y0 + y as f32 * row_h;
             let mut job = egui::text::LayoutJob::default();
             let mut key = None;
-            // Where the text is laid and where its column is: a glyph wider or narrower
-            // than its cells (a fallback font's) puts the next run back on its column.
-            let (mut laid, mut want) = (0.0, 0.0);
+            // Where the text laid so far ends: a glyph wider or narrower than its cells (a
+            // fallback font's) puts the next run back on its column.
+            let mut laid = 0.0;
             let end = row.cells.iter().rposition(|c| c.ch() != ' ').map_or(0, |i| i + 1);
-            // Mochi: right-to-left stretches (Persian) are laid as one piece each, in
-            // reading order: cell by cell their letters would not join and their words
-            // would run left to right.
-            let rtl = rtl_spans(&row.cells[..end.min(s.cols)]);
-            for (x, &c) in row.cells.iter().enumerate().take(s.cols) {
+            // Mochi: a row with right-to-left text (Persian) shows its cells in reading
+            // order, each stretch of it laid as one piece of text; see `bidi_row`.
+            let lay = bidi_row(&row.cells[..end.min(s.cols)]);
+            let mut drawn = vec![false; lay.as_ref().map_or(0, |l| l.pieces.len())];
+            for i in 0..row.cells.len().min(s.cols) {
+                let (x, col) = match &lay {
+                    Some(l) if i < l.order.len() => (l.order[i], l.at[l.order[i]]),
+                    _ => (i, i),
+                };
+                let c = row.cells[x];
                 let picked = sel.is_some_and(|(a, b)| (n, x) >= a && (n, x) <= b);
                 let (fg, bg) = colors(c, picked, &ansi, &pal);
                 if bg != pal.bg {
-                    let r = Rect::from_min_size(pos2(x0 + x as f32 * cw, top), vec2(cw, row_h));
+                    let r = Rect::from_min_size(pos2(x0 + col as f32 * cw, top), vec2(cw, row_h));
                     match bgs.last_mut() {
-                        Some((last, col)) if *col == bg && (last.right() - r.left()).abs() < 0.5 && last.top() == r.top() => last.max.x = r.right(),
+                        Some((last, colr)) if *colr == bg && (last.right() - r.left()).abs() < 0.5 && last.top() == r.top() => last.max.x = r.right(),
                         _ => bgs.push((r, bg)),
                     }
                 }
                 if x >= end || c.flags() & vt::SPACER != 0 {
                     continue;
                 }
-                let ch = c.ch();
-                let w = if c.flags() & vt::WIDE != 0 { 2.0 * cw } else { cw };
-                if let Some(&(a, b)) = rtl.iter().find(|(a, b)| (*a..*b).contains(&x)) {
-                    if x == a {
-                        let text: String = row.cells[a..b].iter().filter(|c| c.flags() & vt::SPACER == 0).map(|c| c.ch()).collect();
-                        let format = egui::TextFormat { font_id: font.clone(), color: fg, ..Default::default() };
-                        let g = f.layout_job(egui::text::LayoutJob::single_section(crate::mochi::visual(&text).into_owned(), format));
-                        galleys.push((pos2(x0 + x as f32 * cw, top), g));
+                if let Some((l, k)) = lay.as_ref().and_then(|l| Some((l, l.piece_of[x]?))) {
+                    if !drawn[k] {
+                        drawn[k] = true;
+                        let pc = &l.pieces[k];
+                        let mut pj = egui::text::LayoutJob::default();
+                        let mut last = None;
+                        for &(x, turn) in &pc.cells {
+                            let c = row.cells[x];
+                            let picked = sel.is_some_and(|(a, b)| (n, x) >= a && (n, x) <= b);
+                            let k = (colors(c, picked, &ansi, &pal).0, c.c & (vt::ITALIC | vt::UNDERLINE | vt::STRIKE));
+                            if last != Some(k) {
+                                let line = |on: bool| if on { Stroke::new(1.0_f32, k.0) } else { Stroke::NONE };
+                                let format = egui::TextFormat { font_id: font.clone(), color: k.0, italics: k.1 & vt::ITALIC != 0, underline: line(k.1 & vt::UNDERLINE != 0), strikethrough: line(k.1 & vt::STRIKE != 0), ..Default::default() };
+                                pj.append("", 0.0, format);
+                                last = Some(k);
+                            }
+                            if turn {
+                                pj.text.push(mirror(c.ch()));
+                            } else {
+                                c.push_to(&mut pj.text);
+                            }
+                            if let Some(sec) = pj.sections.last_mut() {
+                                sec.byte_range.end = egui::epaint::text::ByteIndex(pj.text.len());
+                            }
+                        }
+                        galleys.push((pos2(x0 + pc.from as f32 * cw, top), f.layout_job(pj)));
                     }
-                    // The run after it starts on its own column again.
-                    want += w;
                     continue;
                 }
+                let ch = c.ch();
+                let want = col as f32 * cw;
                 let k = (fg, c.c & (vt::ITALIC | vt::UNDERLINE | vt::STRIKE));
                 if key != Some(k) || (want - laid) > 0.5 || (laid - want) > 0.5 {
                     let lead = want - laid;
@@ -1111,12 +1134,11 @@ pub fn pane(app: &mut App, ui: &mut Ui, full: Rect, above: f32) {
                     job.append("", lead, format);
                     (key, laid) = (Some(k), want);
                 }
-                job.text.push(ch);
+                c.push_to(&mut job.text);
                 if let Some(sec) = job.sections.last_mut() {
                     sec.byte_range.end = egui::epaint::text::ByteIndex(job.text.len());
                 }
                 laid += if ch.is_ascii() { cw } else { f.glyph_width(&font, ch) };
-                want += w;
             }
             // A selection runs on to the end of the rows it spans, past what a kept row holds.
             if let Some((a, b)) = sel.filter(|(a, b)| (a.0..=b.0).contains(&n)) {
@@ -1495,21 +1517,159 @@ fn colors(c: Cell, picked: bool, ansi: &[Color32; 16], pal: &Palette) -> (Color3
     (fg, bg)
 }
 
-/// Mochi: the stretches of a row, as cell ranges, that read right to left: from a Persian
-/// or Arabic letter to the last one before a left-to-right letter, with the spaces,
-/// digits and marks between them.
-fn rtl_spans(cells: &[Cell]) -> Vec<(usize, usize)> {
-    let rtl = |c: char| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF);
-    let mut out = vec![];
-    let mut open: Option<(usize, usize)> = None;
-    for (x, c) in cells.iter().enumerate() {
-        let ch = c.ch();
-        if rtl(ch) {
-            open = Some((open.map_or(x, |o| o.0), x + 1));
-        } else if ch.is_alphabetic() {
-            out.extend(open.take());
+/// Mochi: Persian, Arabic and Hebrew letters (and their marks).
+fn rtl(c: char) -> bool {
+    matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF)
+}
+
+/// Mochi: a bracket or quote as it shows in right-to-left text, facing the other way.
+fn mirror(c: char) -> char {
+    match c {
+        '(' => ')',
+        ')' => '(',
+        '[' => ']',
+        ']' => '[',
+        '{' => '}',
+        '}' => '{',
+        '<' => '>',
+        '>' => '<',
+        '«' => '»',
+        '»' => '«',
+        '‹' => '›',
+        '›' => '‹',
+        c => c,
+    }
+}
+
+/// Mochi: where a row with right-to-left text puts its cells.
+#[derive(Debug, PartialEq)]
+pub(crate) struct BidiRow {
+    /// Each cell's column on screen.
+    pub at: Vec<usize>,
+    /// The cells from left to right as they show.
+    pub order: Vec<usize>,
+    /// The piece a cell is drawn in, for the cells of stretches with right-to-left text.
+    pub piece_of: Vec<Option<usize>>,
+    pub pieces: Vec<Piece>,
+}
+
+/// Mochi: a stretch with right-to-left text, laid as one line of text from its first
+/// column at the width its letters take (Persian letters are narrower than their cells).
+#[derive(Debug, PartialEq)]
+pub(crate) struct Piece {
+    /// Its cells in the order egui wants them: in visual order, except that each run of
+    /// Persian letters goes back in reading order, as egui's shaper sets it right to
+    /// left itself. Brackets and quotes to turn round are marked.
+    pub cells: Vec<(usize, bool)>,
+    /// The columns it has.
+    pub from: usize,
+    pub to: usize,
+}
+
+impl Piece {
+    #[cfg(test)]
+    pub fn text(&self, cells: &[Cell]) -> String {
+        let mut s = String::new();
+        for &(x, turn) in &self.cells {
+            if turn { s.push(mirror(cells[x].ch())) } else { cells[x].push_to(&mut s) }
+        }
+        s
+    }
+}
+
+/// Mochi: the visual order of a row (up to its last character) that has right-to-left
+/// text, or `None` for a row without any. Programs write a line in reading order and
+/// leave the rest to the terminal, as Konsole and GNOME's terminal do it: the Unicode
+/// bidi algorithm, run on each stretch between columns (box lines, two spaces or more),
+/// from its first letter. A stretch that starts with a Persian letter reads right to left
+/// as a whole; the bullets, dashes and numbers before it keep their place.
+pub(crate) fn bidi_row(cells: &[Cell]) -> Option<BidiRow> {
+    if !cells.iter().any(|c| rtl(c.ch())) {
+        return None;
+    }
+    let n = cells.len();
+    let mut lay = BidiRow { at: (0..n).collect(), order: vec![], piece_of: vec![None; n], pieces: vec![] };
+    let blank = |x: usize| cells[x].ch() == ' ' && cells[x].flags() & vt::SPACER == 0;
+    let sep = |x: usize| matches!(cells[x].ch() as u32, 0x2500..=0x259F) || blank(x) && (x > 0 && blank(x - 1) || x + 1 < n && blank(x + 1));
+    let mut x = 0;
+    while x < n {
+        if sep(x) {
+            x += 1;
+            continue;
+        }
+        let start = x;
+        while x < n && !sep(x) {
+            x += 1;
+        }
+        bidi_stretch(cells, start, x, &mut lay);
+    }
+    lay.order = (0..n).collect();
+    lay.order.sort_by_key(|&x| lay.at[x]);
+    Some(lay)
+}
+
+/// Mochi: lay cells `from..to` of a row, one stretch, in visual order.
+fn bidi_stretch(cells: &[Cell], from: usize, to: usize, lay: &mut BidiRow) {
+    let units: Vec<usize> = (from..to).filter(|&x| cells[x].flags() & vt::SPACER == 0).collect();
+    // The text starts at its first letter, or at the bracket or quote that opens it.
+    let opens = |c: char| c.is_alphabetic() || mirror(c) != c || matches!(c, '"' | '\'' | '“' | '‘');
+    let Some(first) = units.iter().position(|&x| opens(cells[x].ch())) else { return };
+    let Some(last) = units.iter().rposition(|&x| cells[x].ch() != ' ') else { return };
+    let body = &units[first..=last];
+    let Some(&strong) = body.iter().find(|&&x| cells[x].ch().is_alphabetic()) else { return };
+    if !body.iter().any(|&x| rtl(cells[x].ch())) {
+        return;
+    }
+    let width = |x: usize| if cells[x].flags() & vt::WIDE != 0 { 2 } else { 1 };
+    let mut text = String::new();
+    let mut byte = Vec::with_capacity(body.len());
+    for &x in body {
+        byte.push(text.len());
+        cells[x].push_to(&mut text);
+    }
+    let level = if rtl(cells[strong].ch()) { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() };
+    let info = unicode_bidi::BidiInfo::new(&text, Some(level));
+    let Some(para) = info.paragraphs.first() else { return };
+    let (levels, runs) = info.visual_runs(para, para.range.clone());
+    let mut col = body[0];
+    let mut seen: Vec<(usize, bool)> = Vec::with_capacity(body.len());
+    for run in runs {
+        let odd = levels[run.start].is_rtl();
+        let mut seq: Vec<usize> = (0..body.len()).filter(|&i| run.contains(&byte[i])).map(|i| body[i]).collect();
+        if odd {
+            seq.reverse();
+        }
+        for x in seq {
+            lay.at[x] = col;
+            if width(x) == 2 {
+                lay.at[x + 1] = col + 1;
+            }
+            col += width(x);
+            seen.push((x, odd));
         }
     }
-    out.extend(open);
-    out
+    // egui sets every run of Persian letters (and Persian digits) right to left, so
+    // those go back the other way.
+    let k = lay.pieces.len();
+    let mut cells_out = Vec::with_capacity(seen.len());
+    let mut i = 0;
+    while i < seen.len() {
+        if rtl(cells[seen[i].0].ch()) {
+            let mut j = i;
+            while j < seen.len() && rtl(cells[seen[j].0].ch()) {
+                j += 1;
+            }
+            cells_out.extend(seen[i..j].iter().rev().map(|&(x, _)| (x, false)));
+            i = j;
+        } else {
+            let (x, odd) = seen[i];
+            cells_out.push((x, odd && mirror(cells[x].ch()) != cells[x].ch()));
+            i += 1;
+        }
+    }
+    for &x in body {
+        lay.piece_of[x] = Some(k);
+    }
+    let to = body[body.len() - 1] + width(body[body.len() - 1]);
+    lay.pieces.push(Piece { cells: cells_out, from: body[0], to });
 }
