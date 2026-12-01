@@ -299,11 +299,6 @@ impl Updater {
         if self.busy() {
             return;
         }
-        // Mochi: on Bardia's machine, rebuild from the upstream clone; anywhere else,
-        // Mochi's own releases.
-        if cfg!(not(test)) && crate::mochi::dev_setup() {
-            return crate::mochi::check(self.state.clone(), ctx.clone());
-        }
         *self.state.lock().unwrap_or_else(|e| e.into_inner()) = State::Checking;
         let (state, fetch, ctx) = (self.state.clone(), self.fetch.clone(), ctx.clone());
         std::thread::spawn(move || {
@@ -325,9 +320,6 @@ impl Updater {
     pub fn install(&self, r: Release, ctx: &egui::Context) {
         if self.busy() {
             return;
-        }
-        if cfg!(not(test)) && crate::mochi::dev_setup() {
-            return crate::mochi::install(self.state.clone(), r.version, ctx.clone());
         }
         *self.state.lock().unwrap_or_else(|e| e.into_inner()) = State::Downloading(r.version.clone());
         // The tools are this thread's (a simulation's fakes are set per thread).

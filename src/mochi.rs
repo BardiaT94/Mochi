@@ -9,12 +9,11 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
 
 use egui::{Color32, CornerRadius, Painter, Rect, Vec2};
 
 use crate::theme::{Glyph, Palette, ThemeName};
-use crate::update::{Release, State};
+use crate::update::State;
 
 pub const NAME: &str = "Mochi";
 pub const BIN: &str = "mochi";
@@ -394,13 +393,6 @@ pub fn version() -> &'static str {
     include_str!("../MOCHI_VERSION").trim()
 }
 
-/// Built from Bardia's FileManager folder (Maia clone + overlay): updates rebuild from
-/// there. A release build (MOCHI_RELEASE set) and every copy on another machine update
-/// from the GitHub releases instead.
-pub fn dev_setup() -> bool {
-    option_env!("MOCHI_RELEASE").is_none() && overlay().join("mochi.sh").is_file()
-}
-
 /// A quiet look for a new version: once a day, half a minute after start, when
 /// `auto_update_check` is on. Nothing is said unless there is one (then the ⋮ menu
 /// offers it, and its button wears a dot).
@@ -432,99 +424,9 @@ pub fn update_news(app: &crate::app::App) -> bool {
     matches!(app.updater.state(), State::Available(_) | State::Ready(_))
 }
 
-/// Where `mochi.sh` and the patch live: set by the build script, else beside the tree.
-fn overlay() -> PathBuf {
-    match option_env!("MOCHI_OVERLAY") {
-        Some(d) => PathBuf::from(d),
-        None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../overlay"),
-    }
-}
-
-/// Run `mochi.sh <what>`: Ok(stdout) or Err(the last lines it complained with).
-fn script(what: &str) -> Result<String, String> {
-    let sh = overlay().join("mochi.sh");
-    if !sh.is_file() {
-        return Err(format!("{} is missing; update from a terminal", sh.display()));
-    }
-    let out = std::process::Command::new("sh").arg(&sh).arg(what).stdin(std::process::Stdio::null()).output().map_err(|e| e.to_string())?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let tail: Vec<&str> = err.lines().filter(|l| !l.trim().is_empty()).collect();
-        Err(tail[tail.len().saturating_sub(3)..].join("\n"))
-    }
-}
-
-/// `mochi.sh check` prints how many upstream commits are new, then the version they
-/// bring, then their subjects.
-fn parse_check(out: &str) -> State {
-    let mut lines = out.lines();
-    let n: usize = lines.next().and_then(|l| l.trim().parse().ok()).unwrap_or(0);
-    if n == 0 {
-        return State::Latest;
-    }
-    let version = lines.next().unwrap_or("").trim().to_string();
-    let notes = lines.collect::<Vec<_>>().join("\n");
-    let label = format!("Maia {version} (+{n} commit{})", if n == 1 { "" } else { "s" });
-    State::Available(Release { version: label, notes, bin: String::new(), sum: String::new(), assets: vec![] })
-}
-
-/// Fetch the upstream clone and say whether it moved, on a thread.
-pub fn check(state: Arc<Mutex<State>>, ctx: egui::Context) {
-    *state.lock().unwrap_or_else(|e| e.into_inner()) = State::Checking;
-    std::thread::spawn(move || {
-        let next = match script("check") {
-            Ok(out) => parse_check(&out),
-            Err(e) => State::Failed(e),
-        };
-        *state.lock().unwrap_or_else(|e| e.into_inner()) = next;
-        ctx.request_repaint();
-    });
-}
-
-/// Pull, patch, build and install, on a thread; Ready once the new program is in place.
-pub fn install(state: Arc<Mutex<State>>, version: String, ctx: egui::Context) {
-    *state.lock().unwrap_or_else(|e| e.into_inner()) = State::Installing(version.clone());
-    std::thread::spawn(move || {
-        let next = match script("update") {
-            Ok(_) => State::Ready(version),
-            Err(e) => State::Failed(e),
-        };
-        *state.lock().unwrap_or_else(|e| e.into_inner()) = next;
-        ctx.request_repaint();
-    });
-}
-
-/// `mochi --update`, waited for.
-pub fn update_now() -> Result<String, String> {
-    if !dev_setup() {
-        return crate::update::update_now();
-    }
-    match parse_check(&script("check")?) {
-        State::Available(r) => {
-            script("update")?;
-            Ok(format!("Updated to {}; start Mochi again to use it", r.version))
-        }
-        _ => Ok("Mochi is up to date with Maia".into()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn check_output() {
-        assert_eq!(parse_check("0\n"), State::Latest);
-        match parse_check("2\n0.4.1\nFix a\nFix b\n") {
-            State::Available(r) => {
-                assert_eq!(r.version, "Maia 0.4.1 (+2 commits)");
-                assert_eq!(r.notes, "Fix a\nFix b");
-            }
-            s => panic!("{s:?}"),
-        }
-    }
 
     #[test]
     fn rclone_mounts() {

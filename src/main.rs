@@ -207,7 +207,7 @@ fn main() {
                 return;
             }
             "--update" => {
-                match mochi::update_now() {
+                match update::update_now() {
                     Ok(m) => println!("{m}"),
                     Err(e) => {
                         eprintln!("mochi: {e}");
