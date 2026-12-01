@@ -594,7 +594,8 @@ pub fn persian_font() -> Option<PathBuf> {
     list("Digi Hamishe:style=Regular").or_else(|| list(":lang=fa:style=Regular"))
 }
 
-/// The terminal's font: Vazuntu Mono's regular face, for Latin and Persian alike.
+/// The terminal's font: Vazuntu Mono's regular face, for Latin and Persian alike, when
+/// installed; else the built-in copy (theme.rs).
 pub fn terminal_font() -> Option<PathBuf> {
     let out = std::process::Command::new("fc-list").args(["--format=%{file}\n", "Vazuntu Mono:style=Regular"]).output().ok()?;
     String::from_utf8_lossy(&out.stdout).lines().next().map(PathBuf::from)
