@@ -594,6 +594,17 @@ pub fn persian_font() -> Option<PathBuf> {
     list("Digi Hamishe:style=Regular").or_else(|| list(":lang=fa:style=Regular"))
 }
 
+/// The terminal's font: Vazuntu Mono's regular face, for Latin and Persian alike.
+pub fn terminal_font() -> Option<PathBuf> {
+    let out = std::process::Command::new("fc-list").args(["--format=%{file}\n", "Vazuntu Mono:style=Regular"]).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).lines().next().map(PathBuf::from)
+}
+
+/// The terminal pane's text at `size`.
+pub fn terminal_font_id(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("terminal".into()))
+}
+
 /// `text` as it should appear on screen: egui (0.37) joins Arabic-script letters and sets
 /// each run of them right to left, but lays the runs out left to right, so a Persian name
 /// gets its words (and the Latin parts beside them) in visual order here. Any other text

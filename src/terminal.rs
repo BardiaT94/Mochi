@@ -428,7 +428,7 @@ pub fn new_shell(app: &mut App) {
     cmd.current_dir(&dir).env("TERM_PROGRAM", "Mochi");
     let (cols, rows) = app.terminal.size;
     // Mochi: the cell's pixel size before the first frame of a first terminal draws it.
-    let font = FontId::monospace(app.cfg.font_size);
+    let font = crate::mochi::terminal_font_id(app.cfg.font_size);
     let (cw, ch) = app.ctx.fonts_mut(|f| (f.glyph_width(&font, 'M'), f.row_height(&font).round()));
     let ppp = app.ctx.pixels_per_point();
     crate::graphics::set_cell_px((cw * ppp, ch * ppp));
@@ -825,7 +825,7 @@ pub fn pane(app: &mut App, ui: &mut Ui, full: Rect, above: f32) {
     let body = Rect::from_min_max(pos2(rect.left(), rect.top() + HEADER_H), rect.max);
     crate::mochi::well(&p, body.shrink2(vec2(6.0, 0.0)).with_max_y(body.bottom() - 6.0), &pal);
     // Mochi: the terminal at the interface's text size (the preview pane's is smaller).
-    let font = FontId::monospace(app.cfg.font_size);
+    let font = crate::mochi::terminal_font_id(app.cfg.font_size);
     let (cw, row_h) = ui.fonts_mut(|f| (f.glyph_width(&font, 'M'), f.row_height(&font).round()));
     // The size the pane is going to (not the one it eases through): the shells are told once.
     let goal = room(app, full) - GAP - HEADER_H - 2.0 * PAD;
@@ -1104,11 +1104,17 @@ pub fn pane(app: &mut App, ui: &mut Ui, full: Rect, above: f32) {
                         for &(x, turn) in &pc.cells {
                             let c = row.cells[x];
                             let picked = sel.is_some_and(|(a, b)| (n, x) >= a && (n, x) <= b);
-                            let k = (colors(c, picked, &ansi, &pal).0, c.c & (vt::ITALIC | vt::UNDERLINE | vt::STRIKE));
+                            // Persian letters and the rest go in sections of their own:
+                            // egui shapes each in the direction of its script, also when
+                            // one font (Vazuntu Mono) has both.
+                            let k = (colors(c, picked, &ansi, &pal).0, c.c & (vt::ITALIC | vt::UNDERLINE | vt::STRIKE), rtl(c.ch()));
                             if last != Some(k) {
                                 let line = |on: bool| if on { Stroke::new(1.0_f32, k.0) } else { Stroke::NONE };
                                 let format = egui::TextFormat { font_id: font.clone(), color: k.0, italics: k.1 & vt::ITALIC != 0, underline: line(k.1 & vt::UNDERLINE != 0), strikethrough: line(k.1 & vt::STRIKE != 0), ..Default::default() };
-                                pj.append("", 0.0, format);
+                                // Pushed, not appended: `append` would merge it into a
+                                // section of the same look.
+                                let at = egui::epaint::text::ByteIndex(pj.text.len());
+                                pj.sections.push(egui::text::LayoutSection { leading_space: 0.0, byte_range: at..at, format });
                                 last = Some(k);
                             }
                             if turn {

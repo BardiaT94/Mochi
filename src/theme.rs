@@ -3579,6 +3579,14 @@ pub fn install_fonts(ctx: &egui::Context, family: &str, mono_family: &str) {
     }
     fonts.families.insert(FontFamily::Name("semibold".into()), semi);
     fonts.families.insert(FontFamily::Proportional, prop);
+    // Mochi: the terminal in Vazuntu Mono, which has Persian letters on the same grid as
+    // its Latin ones; the monospace fonts behind it for what it lacks.
+    let mut term = mono.clone();
+    if let Some(b) = crate::mochi::terminal_font().and_then(|p| map_font(&p)) {
+        fonts.font_data.insert("terminal".into(), FontData::from_static(b).into());
+        term.insert(0, "terminal".into());
+    }
+    fonts.families.insert(FontFamily::Name("terminal".into()), term);
     fonts.families.insert(FontFamily::Monospace, mono);
     ctx.set_fonts(fonts);
 }
