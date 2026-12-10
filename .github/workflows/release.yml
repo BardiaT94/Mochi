@@ -133,7 +133,9 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" --clobber out/MochiSetup.exe out/MochiSetup.exe.sha256 out/mochi-windows.zip
 
   macos:
-    runs-on: macos-latest
+    # Intel: GitHub's Apple silicon Macs are often too busy to take a job at all. The
+    # app is Universal either way.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Version

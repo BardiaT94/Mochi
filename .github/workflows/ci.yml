@@ -71,7 +71,8 @@ jobs:
           cargo check --locked --target x86_64-pc-windows-gnu
 
   macos:
-    runs-on: macos-latest
+    # Intel: GitHub's Apple silicon Macs are often too busy to take a job at all.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -81,11 +82,11 @@ jobs:
             ~/.cargo/git
             target
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
-      - name: Build (Apple silicon and Intel)
+      - name: Build (Intel, and Apple silicon checked)
         run: |
-          rustup target add x86_64-apple-darwin
+          rustup target add aarch64-apple-darwin
           cargo build --locked
-          cargo check --locked --target x86_64-apple-darwin
+          cargo check --locked --target aarch64-apple-darwin
       # Many tests check Linux's own tools and paths: their results are read, not required.
       - name: Unit tests
         continue-on-error: true

@@ -34,7 +34,8 @@ of a downloaded copy is refused once: open it, then System Settings > Privacy & 
 
 ### CI
 
-`ci.yml`, job `macos` (macos-latest, Apple silicon): builds, checks the Intel build, runs the
+`ci.yml`, job `macos` (macos-15-intel; GitHub's Apple silicon Macs often take no job for
+lack of capacity): builds, checks the Apple silicon build, runs the
 unit tests (many check Linux tools and paths, so their result is only reported), starts
 the app for 15 seconds and takes a screenshot. `mac-tests.txt`, `mac-run.txt` and
 `mac-window.png` are kept as the run's artifact `macos-check`.
