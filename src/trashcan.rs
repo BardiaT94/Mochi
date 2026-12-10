@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use crate::compat::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -19,11 +19,25 @@ pub struct Item {
 }
 
 fn uid() -> u32 {
-    unsafe { libc::getuid() }
+    unsafe { crate::compat::sys::getuid() }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn home_trash() -> PathBuf {
     dirs::data_dir().unwrap_or_else(|| crate::fsx::home().join(".local/share")).join("Trash")
+}
+
+/// macOS: Mochi's own trash, kept by these same rules in its Application Support folder
+/// (~/.Trash can't be listed without Full Disk Access, and keeps no original paths), so
+/// Restore and Undo work. Finder's Trash does not show what is in it.
+#[cfg(target_os = "macos")]
+fn home_trash() -> PathBuf {
+    dirs::data_dir().unwrap_or_else(|| crate::fsx::home().join("Library/Application Support")).join(crate::mochi::DIR).join("Trash")
+}
+
+/// The home trash's files (the sidebar's Trash).
+pub fn home_files() -> PathBuf {
+    home_trash().join("files")
 }
 
 /// Top directory (mount point) of the filesystem holding `p`.
@@ -119,7 +133,7 @@ pub fn delete(p: &Path) -> std::io::Result<()> {
 pub(crate) fn trash_dirs() -> Vec<PathBuf> {
     let mut v = vec![home_trash()];
     // Every mount point (including tmpfs and removable media) may hold a topdir trash.
-    let mounts = fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+    let mounts = crate::compat::mount_table();
     // Mochi: not on network mounts (an rclone Drive, sshfs, GVFS, NFS, SMB): one that
     // stops answering would hold every look at the trash with it.
     let remote = |fs: &str| fs.starts_with("fuse.") || matches!(fs, "nfs" | "nfs4" | "cifs" | "smb3" | "smbfs" | "9p" | "sshfs");

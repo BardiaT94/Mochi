@@ -69,7 +69,15 @@ pub fn at(line: &str, i: usize) -> Option<(usize, usize, Target)> {
 /// The path of a `file://host/path` address (as OSC 7 and `ls --hyperlink` write them).
 pub fn file_uri(u: &str) -> Option<String> {
     let rest = u.strip_prefix("file://")?;
-    Some(crate::vt::percent_decode(&rest[rest.find('/')?..]))
+    let p = crate::vt::percent_decode(&rest[rest.find('/')?..]);
+    // Windows: `/C:/Users` is `C:\Users`, `//server/share` a share.
+    #[cfg(windows)]
+    let p = {
+        let b = p.as_bytes();
+        let p = if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' { &p[1..] } else { &p[..] };
+        p.replace('/', "\\")
+    };
+    Some(p)
 }
 
 /// The end of a link at `b`, less what ends the sentence around it: a full stop, comma

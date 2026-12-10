@@ -64,7 +64,7 @@ pub fn list(root: &Path, stop: &AtomicBool) -> Vec<String> {
 
 /// Every file under `root` but in hidden folders, build output and other file systems.
 fn walk(root: &Path, stop: &AtomicBool) -> Vec<String> {
-    use std::os::unix::fs::MetadataExt;
+    use crate::compat::fs::MetadataExt;
     let mut out = vec![];
     let Ok(dev) = std::fs::metadata(root).map(|m| m.dev()) else { return out };
     let mut stack = vec![root.to_path_buf()];

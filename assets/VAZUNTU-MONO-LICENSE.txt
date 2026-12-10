@@ -1,4 +1,4 @@
-Mochi's terminal font, Vazuntu Mono (assets/VazuntuMono-Regular.ttf, version 1.100), is
+Mochi's terminal font, Vazuntu Mono (assets/fonts/VazuntuMono-Regular.ttf, version 1.100), is
 merged from: Hurmit Nerd Font Mono for Latin, code glyphs and icons (Hermit: Copyright (c)
 2017, Pablo Caro <me@pcaro.es> - http://pcaro.es/; Nerd Fonts glyphs: Copyright (c) 2014,
 Ryan L McIntyre, https://github.com/ryanoasis/nerd-fonts), under the SIL Open Font License

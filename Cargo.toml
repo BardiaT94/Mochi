@@ -11,28 +11,52 @@ ab_glyph = "=0.2.32"
 dirs = "7.0.0"
 fdeflate = "=0.3.7"
 egui = { version = "=0.37.0", default-features = false }
-egui-winit = { version = "=0.37.0", default-features = false, features = ["wayland", "x11"] }
-egui_glow = { version = "=0.37.0", default-features = false, features = ["winit", "wayland", "x11"] }
+egui-winit = { version = "=0.37.0", default-features = false }
+egui_glow = { version = "=0.37.0", default-features = false, features = ["winit"] }
 gif = "=0.13.3"
-glutin = { version = "0.32.3", default-features = false, features = ["egl", "glx", "x11", "wayland"] }
-glutin-winit = { version = "0.5.0", default-features = false, features = ["egl", "glx", "x11", "wayland"] }
+glutin = { version = "0.32.3", default-features = false }
+glutin-winit = { version = "0.5.0", default-features = false }
 image-webp = "0.2.4"
 libc = "0.2.190"
 png = "=0.17.16"
 regex-lite = "0.1.9"
 saphyr-parser = "=0.2.2"
-sctk = { version = "=0.19.2", package = "smithay-client-toolkit", default-features = false, features = ["calloop"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # Parses what programs write to the terminal pane (alacritty's parser).
 vte = { version = "0.15.0", default-features = false }
-winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland", "x11"] }
-# The X11 clipboard and drag out, on the same libxcb and libX11 bindings winit uses.
-x11-dl = "2.21.0"
-x11rb = { version = "0.13.2", default-features = false, features = ["allow-unsafe-code", "dl-libxcb"] }
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06"] }
 zune-jpeg = "=0.4.21"
 unicode-bidi = "0.3.18"
 flate2 = "1"
+
+# Linux desktop backends: Wayland and X11 windows, GL through EGL/GLX, clipboard.
+[target.'cfg(target_os = "linux")'.dependencies]
+egui-winit = { version = "=0.37.0", default-features = false, features = ["wayland", "x11"] }
+egui_glow = { version = "=0.37.0", default-features = false, features = ["winit", "wayland", "x11"] }
+glutin = { version = "0.32.3", default-features = false, features = ["egl", "glx", "x11", "wayland"] }
+glutin-winit = { version = "0.5.0", default-features = false, features = ["egl", "glx", "x11", "wayland"] }
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "wayland", "x11"] }
+sctk = { version = "=0.19.2", package = "smithay-client-toolkit", default-features = false, features = ["calloop"] }
+# The X11 clipboard and drag out, on the same libxcb and libX11 bindings winit uses.
+x11-dl = "2.21.0"
+x11rb = { version = "0.13.2", default-features = false, features = ["allow-unsafe-code", "dl-libxcb"] }
+
+# Windows: GL through WGL.
+[target.'cfg(windows)'.dependencies]
+# Zip read and written in the app itself (Windows has no bsdtar; its tar.exe mangles
+# names outside the system's code page).
+zip = { version = "=9.7.3", default-features = false, features = ["deflate-flate2", "aes-crypto"] }
+glutin = { version = "0.32.3", default-features = false, features = ["wgl"] }
+glutin-winit = { version = "0.5.0", default-features = false, features = ["wgl"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_Security_Cryptography", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry", "Win32_System_Console", "Win32_System_Pipes", "Win32_System_IO", "Win32_Security", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Com", "Win32_UI_Shell_Common", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp"] }
+
+# macOS: the pasteboard through AppKit, with the objc2 versions winit's dependencies
+# already bring (glutin draws through CGL there without a feature).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSData", "NSEnumerator", "NSObject", "NSURL"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem"] }
 
 [features]
 # Test-only input driver (see src/testkit.rs).

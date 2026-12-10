@@ -100,7 +100,7 @@ pub fn invalidate() {
 }
 
 pub fn trash_dir() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| fsx::home().join(".local/share")).join("Trash/files")
+    crate::trashcan::home_files()
 }
 
 /// Places in display order (shared with GoTo).
@@ -118,13 +118,18 @@ pub fn places() -> Vec<(String, PathBuf, Glyph)> {
     add("Documents", dirs::document_dir(), Glyph::Docs);
     add("Music", dirs::audio_dir(), Glyph::Music);
     add("Pictures", dirs::picture_dir(), Glyph::Pics);
-    add("Videos", dirs::video_dir(), Glyph::Video);
+    add(if cfg!(target_os = "macos") { "Movies" } else { "Videos" }, dirs::video_dir(), Glyph::Video);
+    // macOS: Applications, as in Finder's sidebar.
+    #[cfg(target_os = "macos")]
+    add("Applications", Some(PathBuf::from("/Applications")), Glyph::Monitor);
     // Mochi: cloud drives (Google Drive) are in Storage, not here.
     let td = trash_dir();
     let _ = std::fs::create_dir_all(&td);
     v.push(("Trash".into(), td, Glyph::Trash));
     // Mochi: a drive for the filesystem (a bare slash reads as a stray mark).
+    #[cfg(target_os = "linux")]
     v.push(("Filesystem".into(), PathBuf::from("/"), Glyph::Drive));
+    // Windows: the drive letters are in Storage; macOS: the startup disk (Macintosh HD).
     v
 }
 
@@ -289,7 +294,9 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let m = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!m));
     }
-    let mut hui = ui.new_child(egui::UiBuilder::new().max_rect(hdr.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    // macOS: its window buttons sit at the header's left.
+    let hdr_in = Rect::from_min_max(pos2(hdr.left() + crate::ui::MAC_LIGHTS, hdr.top()), hdr.max);
+    let mut hui = ui.new_child(egui::UiBuilder::new().max_rect(hdr_in.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
     let r = crate::ui::glyph_button(&mut hui, Glyph::Menu, "", true, &pal);
     if crate::ui::cmd_tip(r, None, crate::commands::Cmd::MainMenu, &app.keymap, &pal).clicked() {
         app.popup = if matches!(app.popup, Popup::MainMenu) { Popup::None } else { Popup::MainMenu };
@@ -425,7 +432,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         };
         let nav = |actions: &mut Vec<Action>, resp: &egui::Response, path: &Path| {
             if resp.clicked() {
-                if mods.ctrl {
+                if mods.command {
                     actions.push(Action::NewTab { panel: active, path: path.to_path_buf(), select: None, focus: true });
                 } else {
                     actions.push(Action::Navigate { panel: active, path: path.to_path_buf() });
@@ -440,7 +447,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 if pointer.map(|p| resp.rect.contains(p)).unwrap_or(false) && path.is_dir() {
                     ui.painter().rect_stroke(resp.rect.shrink2(vec2(6.0, 1.0)), CornerRadius::same(6), Stroke::new(1.5, pal.accent), egui::StrokeKind::Inside);
                     if released {
-                        actions.push(Action::Drop { paths: paths.clone(), dest: path.to_path_buf(), copy: mods.ctrl, link: false });
+                        actions.push(Action::Drop { paths: paths.clone(), dest: path.to_path_buf(), copy: crate::mochi::drop_copies(&mods), link: false });
                     }
                 }
             }
@@ -460,7 +467,9 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             }
         };
         // Mochi: no Recents section.
-        // Bookmarks: Maia's pinned folders.
+        // Mochi: no Bookmarks section; Windows has Maia's (pinned folders, as Explorer's
+        // Quick access).
+        #[cfg(windows)]
         {
             let (files, marks) = CACHE.with(|c| {
                 let c = c.borrow();
@@ -554,7 +563,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     None => resp,
                 };
                 if resp.clicked() {
-                    actions.push(Action::OpenSmart { panel: active, id, new_tab: mods.ctrl, focus: true });
+                    actions.push(Action::OpenSmart { panel: active, id, new_tab: mods.command, focus: true });
                 }
                 if resp.middle_clicked() {
                     actions.push(Action::OpenSmart { panel: active, id, new_tab: true, focus: false });
@@ -596,7 +605,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 ui.painter().galley(pos2(r.left() + 52.0, r.center().y - g.size().y / 2.0), g, pal.text);
                 let resp = resp.on_hover_text(format!("Everything tagged “{tag}” in your home folder\nCtrl+click: open in a new tab"));
                 if resp.clicked() {
-                    actions.push(Action::OpenSmart { panel: active, id, new_tab: mods.ctrl, focus: true });
+                    actions.push(Action::OpenSmart { panel: active, id, new_tab: mods.command, focus: true });
                 }
                 if resp.middle_clicked() {
                     actions.push(Action::OpenSmart { panel: active, id, new_tab: true, focus: false });
@@ -628,6 +637,8 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 let busy = drive.is_some_and(|d| crate::drives::busy(&d.dev));
                 // Removable media ejects; other user mounts (a second internal disk) unmount.
                 let eject = drive.filter(|d| mounted && (d.removable || crate::drives::can_unmount(d))).map(|d| if d.removable { crate::drives::Op::Eject } else { crate::drives::Op::Unmount });
+                // macOS: drives under /Volumes eject through diskutil, as Finder's button does.
+                let mac_eject = cfg!(target_os = "macos") && mounted && drive.is_none() && p.starts_with("/Volumes/");
                 // Two lines for every drive: the name with what is free, then how full it is
                 // as a thin meter; a drive not mounted says its size and state instead.
                 let measured = mounted && *total > 0;
@@ -661,7 +672,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 // Room on the right for the eject button (or the spinner while busy).
                 let btn = Rect::from_center_size(pos2(r.right() - 20.0, ic.center().y), Vec2::splat(20.0));
                 let frac = if measured { (total - free) as f32 / *total as f32 } else { 0.0 };
-                let shows_eject = row_hover && eject.is_some();
+                let shows_eject = row_hover && (eject.is_some() || mac_eject);
                 // What is free, as a figure at the name's end, where the eject button is not.
                 // What is free, as a figure at the end of the second line, after the meter.
                 // "203 GB free", or "203 GB" where the sidebar is narrow (the tooltip says the rest).
@@ -716,6 +727,19 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                         app.drive_op(op, &d.dev, None);
                     }
                     let _ = b.on_hover_text(if op == crate::drives::Op::Eject { format!("Eject {}", d.title()) } else { format!("Unmount {}", d.title()) });
+                } else if mac_eject {
+                    let b = ui.interact(btn, Id::new(("mac eject", p)), Sense::click());
+                    if row_hover {
+                        if b.hovered() {
+                            ui.painter().rect_filled(btn, CornerRadius::same(10), crate::kit::lift(&pal));
+                        }
+                        paint_glyph(ui.painter(), btn.shrink(4.0), Glyph::Eject, if b.hovered() { pal.text } else { pal.text_dim });
+                        crate::ui::note_control(ui, btn, "eject button");
+                    }
+                    if b.clicked() {
+                        crate::mochi::mac_eject(p.clone(), app.notes.clone(), ui.ctx().clone());
+                    }
+                    let _ = b.on_hover_text(format!("Eject {label}"));
                 }
                 let tip = if mounted { format!("{}\n{} free of {}", p.display(), fsx::fmt_size(*free), fsx::fmt_size(*total)) } else { format!("{}\nClick to {}", drive.map(|d| d.dev.clone()).unwrap_or_default(), if *crypt == crate::drives::Crypt::Locked { "unlock" } else { "mount" }) };
                 let resp = resp.on_hover_text(tip);
@@ -802,7 +826,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     let resp = item(ui, "Timeline", Some(Glyph::Clock), &key, false, false);
                     let id = crate::smart::TIMELINE;
                     if resp.clicked() {
-                        actions.push(Action::OpenSmart { panel: active, id, new_tab: mods.ctrl, focus: true });
+                        actions.push(Action::OpenSmart { panel: active, id, new_tab: mods.command, focus: true });
                     }
                     if resp.middle_clicked() {
                         actions.push(Action::OpenSmart { panel: active, id, new_tab: true, focus: false });

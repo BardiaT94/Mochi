@@ -5,10 +5,14 @@
 //! pane all of them: nothing runs while it is closed.
 
 use std::io::Write as _;
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::process::CommandExt as _;
+#[cfg(unix)]
+use crate::compat::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
+#[cfg(unix)]
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -50,6 +54,7 @@ impl Shared {
 }
 
 /// A program on a pseudo-terminal, read on a thread.
+#[cfg(unix)]
 pub struct Pty {
     master: Arc<OwnedFd>,
     child: Option<Child>,
@@ -60,7 +65,13 @@ pub struct Pty {
     pending: Vec<u8>,
 }
 
+#[cfg(unix)]
 impl Pty {
+    /// Linux: Claude Code leaves right-to-left text in reading order here.
+    pub fn sends_visual_order(&self) -> bool {
+        false
+    }
+
     /// Start `cmd` as a session leader with the terminal as its controlling one.
     pub fn spawn(mut cmd: Command, cols: usize, rows: usize, ctx: egui::Context) -> std::io::Result<Pty> {
         let err = std::io::Error::last_os_error;
@@ -70,7 +81,7 @@ impl Pty {
         }
         let master = unsafe { OwnedFd::from_raw_fd(fd) };
         let mut name = [0 as libc::c_char; 128];
-        if unsafe { libc::grantpt(fd) != 0 || libc::unlockpt(fd) != 0 || libc::ptsname_r(fd, name.as_mut_ptr(), name.len()) != 0 } {
+        if unsafe { libc::grantpt(fd) != 0 || libc::unlockpt(fd) != 0 || pts_name(fd, &mut name) != 0 } {
             return Err(err());
         }
         let sfd = unsafe { libc::open(name.as_ptr(), libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
@@ -86,10 +97,15 @@ impl Pty {
         }
         set_size(fd, cols, rows);
         cmd.env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env_remove("COLUMNS").env_remove("LINES");
+        // macOS: an app started from Finder has no locale; the shell needs UTF-8 to edit
+        // Persian (Terminal sets it the same way).
+        if cfg!(target_os = "macos") && ["LANG", "LC_ALL", "LC_CTYPE"].iter().all(|k| std::env::var_os(k).is_none()) {
+            cmd.env("LANG", "en_US.UTF-8");
+        }
         cmd.stdin(Stdio::from(slave.try_clone()?)).stdout(Stdio::from(slave.try_clone()?)).stderr(Stdio::from(slave));
         unsafe {
             cmd.pre_exec(|| {
-                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
+                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) < 0 {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())
@@ -98,15 +114,11 @@ impl Pty {
         let child = cmd.spawn()?;
         // The parent keeps no end of the terminal's slave side: the shell's exit closes it.
         drop(cmd);
-        unsafe { libc::fcntl(fd, libc::F_SETFL, libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK) };
-        let efd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
-        if efd < 0 {
-            return Err(err());
-        }
-        let stop = unsafe { OwnedFd::from_raw_fd(efd) };
+        unsafe { libc::fcntl(fd, libc::F_SETFL, libc::fcntl(fd, libc::F_GETFL) | crate::compat::sys::O_NONBLOCK) };
+        let (stop, wake) = stop_pair()?;
         let shared = Arc::new(Shared { term: Mutex::new(Term::new(cols, rows)), fresh: AtomicBool::new(false), ended: AtomicBool::new(false), shown: AtomicBool::new(true) });
         let master = Arc::new(master);
-        let (m, s, sh) = (master.clone(), stop.try_clone()?, shared.clone());
+        let (m, s, sh) = (master.clone(), wake, shared.clone());
         std::thread::Builder::new().name("terminal".into()).spawn(move || read(m, s, sh, ctx))?;
         Ok(Pty { master, child: Some(child), stop, shared, pending: vec![] })
     }
@@ -149,10 +161,77 @@ impl Pty {
     }
 
     pub fn cwd(&self) -> Option<PathBuf> {
-        std::fs::read_link(format!("/proc/{}/cwd", self.pid()?)).ok()
+        cwd_of(self.pid()?)
     }
 }
 
+/// The folder process `pid` works in.
+#[cfg(target_os = "linux")]
+pub(crate) fn cwd_of(pid: u32) -> Option<PathBuf> {
+    std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+}
+
+/// macOS: from the process's vnode info (the same answer `lsof -d cwd` gives).
+#[cfg(target_os = "macos")]
+pub(crate) fn cwd_of(pid: u32) -> Option<PathBuf> {
+    use crate::compat::ffi::OsStrExt;
+    let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as i32;
+    let n = unsafe { libc::proc_pidinfo(pid as i32, libc::PROC_PIDVNODEPATHINFO, 0, (&mut info as *mut libc::proc_vnodepathinfo).cast(), size) };
+    if n != size {
+        return None;
+    }
+    let path: Vec<u8> = info.pvi_cdir.vip_path.iter().flatten().take_while(|&&c| c != 0).map(|&c| c as u8).collect();
+    (!path.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(&path)))
+}
+
+/// The slave side's name of the terminal `fd`.
+#[cfg(target_os = "linux")]
+fn pts_name(fd: i32, name: &mut [libc::c_char; 128]) -> i32 {
+    unsafe { libc::ptsname_r(fd, name.as_mut_ptr(), name.len()) }
+}
+
+/// macOS has no ptsname_r; ptsname's buffer is copied at once (only this thread opens
+/// terminals).
+#[cfg(target_os = "macos")]
+fn pts_name(fd: i32, name: &mut [libc::c_char; 128]) -> i32 {
+    let p = unsafe { libc::ptsname(fd) };
+    if p.is_null() {
+        return -1;
+    }
+    let s = unsafe { std::ffi::CStr::from_ptr(p) }.to_bytes_with_nul();
+    if s.len() > name.len() {
+        return -1;
+    }
+    for (d, &b) in name.iter_mut().zip(s) {
+        *d = b as libc::c_char;
+    }
+    0
+}
+
+/// What closing the pane writes to (kept by the `Pty`) and what the reader waits on: one
+/// eventfd on Linux, a pipe's two ends on macOS.
+#[cfg(target_os = "linux")]
+fn stop_pair() -> std::io::Result<(OwnedFd, OwnedFd)> {
+    let efd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+    if efd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let stop = unsafe { OwnedFd::from_raw_fd(efd) };
+    let wake = stop.try_clone()?;
+    Ok((stop, wake))
+}
+
+#[cfg(target_os = "macos")]
+fn stop_pair() -> std::io::Result<(OwnedFd, OwnedFd)> {
+    let mut fds = [0; 2];
+    if unsafe { crate::compat::lx::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(unsafe { (OwnedFd::from_raw_fd(fds[1]), OwnedFd::from_raw_fd(fds[0])) })
+}
+
+#[cfg(unix)]
 impl Drop for Pty {
     fn drop(&mut self) {
         let one = 1u64;
@@ -161,9 +240,9 @@ impl Drop for Pty {
         let fg = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
         unsafe {
             if fg > 0 {
-                libc::kill(-fg, libc::SIGHUP);
+                crate::compat::sys::kill(-fg, crate::compat::sys::SIGHUP);
             }
-            libc::kill(-(child.id() as i32), libc::SIGHUP);
+            crate::compat::sys::kill(-(child.id() as i32), crate::compat::sys::SIGHUP);
         }
         // Reaped on a thread: a shell takes a moment to go, and one that ignores the
         // hangup is killed after two seconds.
@@ -180,6 +259,7 @@ impl Drop for Pty {
     }
 }
 
+#[cfg(unix)]
 fn set_size(fd: i32, cols: usize, rows: usize) {
     // Mochi: the size in pixels too, which programs that show pictures size them by.
     let (cw, ch) = crate::graphics::cell_px();
@@ -187,6 +267,7 @@ fn set_size(fd: i32, cols: usize, rows: usize) {
     unsafe { libc::ioctl(fd, libc::TIOCSWINSZ, &ws) };
 }
 
+#[cfg(unix)]
 /// The reader: waits for output, parses it into the screen and asks for a repaint (once
 /// until the UI has drawn it). Ends when the shell does or the pane closes.
 fn read(master: Arc<OwnedFd>, stop: OwnedFd, shared: Arc<Shared>, ctx: egui::Context) {
@@ -224,6 +305,396 @@ fn read(master: Arc<OwnedFd>, stop: OwnedFd, shared: Arc<Shared>, ctx: egui::Con
     }
     shared.ended.store(true, Ordering::Release);
     ctx.request_repaint();
+}
+
+/// Windows: a program on a pseudoconsole (ConPTY), read on a thread. ConPTY gives no
+/// foreground process or working folder to ask about, so the shell reports them: its
+/// prompt writes a count and its folder to a file of this terminal's own
+/// (`MOCHI_PROMPT_FILE`, see `win_shell`). A prompt counted since the last Enter means
+/// the shell waits at it.
+#[cfg(windows)]
+pub struct Pty {
+    hpc: isize,
+    /// The process, as a handle's address (closed by the reaper on drop).
+    process: usize,
+    pid: u32,
+    /// Input for the writer thread, which owns the pipe into the console.
+    input: std::sync::mpsc::Sender<Vec<u8>>,
+    pub shared: Arc<Shared>,
+    prompt_file: PathBuf,
+    /// The prompt count when last read, and when Enter last went in.
+    prompts: std::sync::atomic::AtomicU64,
+    enter_at: u64,
+    /// Whether Claude Code runs in it, and when that was last looked at.
+    claude: std::sync::Mutex<Option<(std::time::Instant, bool)>>,
+}
+
+/// Mochi: whether a process named `exe` runs under process `root` (its child, or theirs).
+#[cfg(windows)]
+fn runs_under(root: u32, exe: &str) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
+    let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if snap == INVALID_HANDLE_VALUE {
+        return false;
+    }
+    let mut all: Vec<(u32, u32, String)> = vec![];
+    let mut e: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    let mut ok = unsafe { Process32FirstW(snap, &mut e) } != 0;
+    while ok {
+        let end = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
+        all.push((e.th32ProcessID, e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..end])));
+        ok = unsafe { Process32NextW(snap, &mut e) } != 0;
+    }
+    unsafe { CloseHandle(snap) };
+    let mut under = vec![root];
+    let mut i = 0;
+    while i < under.len() && under.len() < 4096 {
+        let parent = under[i];
+        for (pid, ppid, name) in &all {
+            if *ppid == parent && *pid != parent && !under.contains(pid) {
+                if name.eq_ignore_ascii_case(exe) {
+                    return true;
+                }
+                under.push(*pid);
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+#[cfg(windows)]
+impl Pty {
+    pub fn spawn(cmd: Command, cols: usize, rows: usize, ctx: egui::Context) -> std::io::Result<Pty> {
+        use std::os::windows::ffi::OsStrExt as _;
+        use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Console::{ClosePseudoConsole, CreatePseudoConsole};
+        use windows_sys::Win32::System::Pipes::CreatePipe;
+        use windows_sys::Win32::System::Threading::*;
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let err = std::io::Error::last_os_error;
+        let pipe = || -> std::io::Result<(HANDLE, HANDLE)> {
+            let (mut r, mut w) = (std::ptr::null_mut(), std::ptr::null_mut());
+            if unsafe { CreatePipe(&mut r, &mut w, std::ptr::null(), 0) } == 0 {
+                return Err(err());
+            }
+            Ok((r, w))
+        };
+        // Its input: the console reads `in_r`, we write `in_w`; its output the other way.
+        let (in_r, in_w) = pipe()?;
+        let (out_r, out_w) = match pipe() {
+            Ok(p) => p,
+            Err(e) => {
+                unsafe { (CloseHandle(in_r), CloseHandle(in_w)) };
+                return Err(e);
+            }
+        };
+        let mut hpc = 0isize;
+        let hr = unsafe { CreatePseudoConsole(con_size(cols, rows), in_r, out_w, 0, &mut hpc) };
+        // The console keeps its own copies of its ends.
+        unsafe { (CloseHandle(in_r), CloseHandle(out_w)) };
+        if hr < 0 {
+            unsafe { (CloseHandle(in_w), CloseHandle(out_r)) };
+            return Err(std::io::Error::from_raw_os_error(hr));
+        }
+        let fail = |e: std::io::Error| {
+            unsafe {
+                ClosePseudoConsole(hpc);
+                CloseHandle(in_w);
+                CloseHandle(out_r);
+            }
+            e
+        };
+        // The attribute that puts the new process on the pseudoconsole.
+        let mut size = 0usize;
+        unsafe { InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size) };
+        let mut attrs = vec![0u64; size.div_ceil(8)];
+        let list: LPPROC_THREAD_ATTRIBUTE_LIST = attrs.as_mut_ptr().cast();
+        if unsafe { InitializeProcThreadAttributeList(list, 1, 0, &mut size) } == 0 {
+            return Err(fail(err()));
+        }
+        if unsafe { UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE as usize, hpc as *const std::ffi::c_void, std::mem::size_of::<isize>(), std::ptr::null_mut(), std::ptr::null()) } == 0 {
+            let e = err();
+            unsafe { DeleteProcThreadAttributeList(list) };
+            return Err(fail(e));
+        }
+        let prompt_file = std::env::temp_dir().join(format!("mochi-prompt-{}-{}.txt", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let _ = std::fs::remove_file(&prompt_file);
+        // The environment: ours, with the command's changes and the prompt file.
+        let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+        let mut set = |k: &std::ffi::OsStr, v: Option<&std::ffi::OsStr>| {
+            env.retain(|(n, _)| !n.eq_ignore_ascii_case(k));
+            if let Some(v) = v {
+                env.push((k.to_owned(), v.to_owned()));
+            }
+        };
+        for (k, v) in cmd.get_envs() {
+            set(k, v);
+        }
+        set("MOCHI_PROMPT_FILE".as_ref(), Some(prompt_file.as_os_str()));
+        let mut block: Vec<u16> = vec![];
+        for (k, v) in &env {
+            block.extend(k.encode_wide());
+            block.push(b'=' as u16);
+            block.extend(v.encode_wide());
+            block.push(0);
+        }
+        block.push(0);
+        let mut line: Vec<u16> = std::iter::once(cmd.get_program()).chain(cmd.get_args()).map(|a| win_quote(&a.to_string_lossy())).collect::<Vec<_>>().join(" ").encode_utf16().chain([0]).collect();
+        let dir: Option<Vec<u16>> = cmd.get_current_dir().map(crate::compat::win::wide);
+        let mut si: STARTUPINFOEXW = unsafe { std::mem::zeroed() };
+        si.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+        // No standard handles of ours: the console's are the shell's.
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        (si.StartupInfo.hStdInput, si.StartupInfo.hStdOutput, si.StartupInfo.hStdError) = (INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE);
+        si.lpAttributeList = list;
+        let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok = unsafe {
+            CreateProcessW(
+                std::ptr::null(),
+                line.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                block.as_ptr().cast(),
+                dir.as_ref().map_or(std::ptr::null(), |d| d.as_ptr()),
+                &si.StartupInfo,
+                &mut pi,
+            )
+        };
+        let spawn_err = (ok == 0).then(err);
+        unsafe { DeleteProcThreadAttributeList(list) };
+        if let Some(e) = spawn_err {
+            return Err(fail(e));
+        }
+        unsafe { CloseHandle(pi.hThread) };
+        let shared = Arc::new(Shared { term: Mutex::new(Term::new(cols, rows)), fresh: AtomicBool::new(false), ended: AtomicBool::new(false), shown: AtomicBool::new(true) });
+        let (input, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let (in_w, out_r, process) = (in_w as usize, out_r as usize, pi.hProcess as usize);
+        let spawned = (|| -> std::io::Result<()> {
+            std::thread::Builder::new().name("terminal input".into()).spawn(move || write_all(in_w, rx))?;
+            let (sh, c, tx) = (shared.clone(), ctx.clone(), input.clone());
+            std::thread::Builder::new().name("terminal".into()).spawn(move || read_con(out_r, tx, sh, c))?;
+            // A console stays open after its shell ends: the end comes from the process.
+            let (sh, c) = (shared.clone(), ctx);
+            std::thread::Builder::new().name("terminal wait".into()).spawn(move || {
+                unsafe { WaitForSingleObject(process as HANDLE, INFINITE) };
+                sh.ended.store(true, Ordering::Release);
+                c.request_repaint();
+            })?;
+            Ok(())
+        })();
+        let pty = Pty { hpc, process, pid: pi.dwProcessId, input, shared, prompt_file, prompts: 0.into(), enter_at: 0, claude: Default::default() };
+        spawned.map(|_| pty)
+    }
+
+    /// Mochi: whether Claude Code runs under this shell. Its Windows build sets Persian and
+    /// Arabic in visual order itself (it takes every Windows terminal for one without
+    /// right-to-left support), so the pane must not order them again. Looked at once a
+    /// second at most.
+    pub fn sends_visual_order(&self) -> bool {
+        let mut c = self.claude.lock().unwrap_or_else(|e| e.into_inner());
+        match *c {
+            Some((at, v)) if at.elapsed() < std::time::Duration::from_secs(1) => v,
+            _ => {
+                let v = runs_under(self.pid, "claude.exe");
+                *c = Some((std::time::Instant::now(), v));
+                v
+            }
+        }
+    }
+
+    /// Send input (on the writer thread, so a full pipe never holds up the window).
+    pub fn write(&mut self, bytes: &[u8]) {
+        if bytes.contains(&b'\r') {
+            self.enter_at = self.prompt_count();
+        }
+        let _ = self.input.send(bytes.to_vec());
+    }
+
+    pub fn flush(&mut self) -> bool {
+        false
+    }
+
+    pub fn resize(&self, cols: usize, rows: usize) {
+        {
+            let mut t = self.shared.term();
+            t.screen.resize(cols, rows);
+            t.screen.cell_px = crate::graphics::cell_px();
+        }
+        unsafe { windows_sys::Win32::System::Console::ResizePseudoConsole(self.hpc, con_size(cols, rows)) };
+    }
+
+    pub fn pid(&self) -> Option<u32> {
+        Some(self.pid)
+    }
+
+    /// The shell printed a prompt since Enter last went in.
+    pub fn idle(&self) -> bool {
+        self.prompt_count() > self.enter_at
+    }
+
+    pub fn cwd(&self) -> Option<PathBuf> {
+        self.prompt().map(|(_, d)| d)
+    }
+
+    /// What the last prompt wrote: its count and the folder.
+    fn prompt(&self) -> Option<(u64, PathBuf)> {
+        let s = std::fs::read_to_string(&self.prompt_file).ok()?;
+        let (n, d) = s.split_once('\n')?;
+        let d = d.trim_end_matches(['\r', '\n']);
+        Some((n.trim().parse().ok()?, PathBuf::from(d))).filter(|_| !d.is_empty())
+    }
+
+    /// The prompts so far; one caught being written keeps the count read before it.
+    fn prompt_count(&self) -> u64 {
+        match self.prompt() {
+            Some((n, _)) => {
+                self.prompts.fetch_max(n, Ordering::Relaxed);
+                n.max(self.prompts.load(Ordering::Relaxed))
+            }
+            None => self.prompts.load(Ordering::Relaxed),
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Pty {
+    fn drop(&mut self) {
+        use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+        use windows_sys::Win32::System::Threading::{TerminateProcess, WaitForSingleObject};
+        let (hpc, process, file) = (self.hpc, self.process, self.prompt_file.clone());
+        // Closing the console ends what runs on it; it can block until its output is
+        // read, so on a thread. A shell still there after two seconds is ended.
+        let _ = std::thread::Builder::new().name("terminal reaper".into()).spawn(move || unsafe {
+            windows_sys::Win32::System::Console::ClosePseudoConsole(hpc);
+            if WaitForSingleObject(process as HANDLE, 2000) != WAIT_OBJECT_0 {
+                TerminateProcess(process as HANDLE, 1);
+            }
+            CloseHandle(process as HANDLE);
+            let _ = std::fs::remove_file(file);
+        });
+    }
+}
+
+#[cfg(windows)]
+fn con_size(cols: usize, rows: usize) -> windows_sys::Win32::System::Console::COORD {
+    windows_sys::Win32::System::Console::COORD { X: cols.clamp(1, i16::MAX as usize) as i16, Y: rows.clamp(1, i16::MAX as usize) as i16 }
+}
+
+/// One argument for a Windows command line, quoted as the C runtime reads it back.
+#[cfg(windows)]
+fn win_quote(a: &str) -> String {
+    if !a.is_empty() && !a.contains([' ', '\t', '"']) {
+        return a.to_string();
+    }
+    let mut out = String::from("\"");
+    let mut slashes = 0;
+    for c in a.chars() {
+        match c {
+            '\\' => slashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat_n('\\', slashes * 2 + 1));
+                out.push('"');
+                slashes = 0;
+            }
+            _ => {
+                out.extend(std::iter::repeat_n('\\', slashes));
+                out.push(c);
+                slashes = 0;
+            }
+        }
+    }
+    out.extend(std::iter::repeat_n('\\', slashes * 2));
+    out.push('"');
+    out
+}
+
+/// The writer: input into the console, in order. Ends when the terminal is dropped.
+#[cfg(windows)]
+fn write_all(pipe: usize, rx: std::sync::mpsc::Receiver<Vec<u8>>) {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Storage::FileSystem::WriteFile;
+    'all: for bytes in rx {
+        let mut rest = &bytes[..];
+        while !rest.is_empty() {
+            let mut n = 0u32;
+            if unsafe { WriteFile(pipe as HANDLE, rest.as_ptr(), rest.len().min(u32::MAX as usize) as u32, &mut n, std::ptr::null_mut()) } == 0 {
+                break 'all;
+            }
+            rest = &rest[n as usize..];
+        }
+    }
+    unsafe { CloseHandle(pipe as HANDLE) };
+}
+
+/// The reader, as `read` on Unix: ends when the console closes its output.
+#[cfg(windows)]
+fn read_con(pipe: usize, input: std::sync::mpsc::Sender<Vec<u8>>, shared: Arc<Shared>, ctx: egui::Context) {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::Storage::FileSystem::ReadFile;
+    let mut buf = vec![0u8; 16 << 10];
+    loop {
+        let mut n = 0u32;
+        if unsafe { ReadFile(pipe as HANDLE, buf.as_mut_ptr(), buf.len() as u32, &mut n, std::ptr::null_mut()) } == 0 || n == 0 {
+            break;
+        }
+        let replies = {
+            let mut t = shared.term();
+            t.feed(&buf[..n as usize]);
+            std::mem::take(&mut t.screen.replies)
+        };
+        if !replies.is_empty() {
+            let _ = input.send(replies);
+        }
+        if !shared.fresh.swap(true, Ordering::AcqRel) && shared.shown.load(Ordering::Acquire) {
+            ctx.request_repaint();
+        }
+    }
+    unsafe { CloseHandle(pipe as HANDLE) };
+    shared.ended.store(true, Ordering::Release);
+    ctx.request_repaint();
+}
+
+/// Windows: the shell's command line. PowerShell starts with a prompt that reports each
+/// prompt and its folder (see `Pty`), and keeps the moves into the panel's folder out of
+/// its history. The user's own prompt still draws.
+#[cfg(windows)]
+fn win_shell(cmd: &mut Command) {
+    const INIT: &str = r#"
+$global:__mochiN = 0
+$global:__mochiPrompt = $function:prompt
+function global:prompt {
+  $global:__mochiN++
+  $loc = $executionContext.SessionState.Path.CurrentLocation
+  $osc = ''
+  if ($loc.Provider.Name -eq 'FileSystem') {
+    $d = $loc.ProviderPath
+    try { [IO.File]::WriteAllText($env:MOCHI_PROMPT_FILE, "$($global:__mochiN)`n$d") } catch {}
+    if ($Host.UI.SupportsVirtualTerminal) {
+      $u = ($d -replace '\\', '/') -replace '%', '%25' -replace ';', '%3B'
+      if ($u -notmatch '^/') { $u = '/' + $u }
+      $osc = "$([char]27)]7;file://localhost$u$([char]27)\"
+    }
+  }
+  $p = if ($global:__mochiPrompt) { & $global:__mochiPrompt } else { "PS $($loc.Path)> " }
+  "$osc$p"
+}
+try {
+  $h = (Get-PSReadLineOption).AddToHistoryHandler
+  Set-PSReadLineOption -AddToHistoryHandler {
+    param($line)
+    if ($line.StartsWith(' Set-Location -LiteralPath ')) { return $false }
+    if ($h) { return & $h $line }
+    $true
+  }.GetNewClosure()
+} catch {}
+"#;
+    let utf16: Vec<u8> = INIT.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    cmd.args(["-NoLogo", "-NoExit", "-EncodedCommand", &crate::ollama::base64(&utf16)]);
 }
 
 /// One shell in the pane, with what is kept of it while another one is shown.
@@ -426,6 +897,15 @@ pub fn new_shell(app: &mut App) {
     // Mochi: the login shell, as kitty starts it, told where it runs (for its greeting).
     let mut cmd = Command::new(crate::mochi::login_shell());
     cmd.current_dir(&dir).env("TERM_PROGRAM", "Mochi");
+    // A Mochi started from Windows Terminal is not one: programs that see WT_SESSION set
+    // Persian and Arabic in visual order themselves (Claude Code does), and the pane,
+    // which orders them too, showed every word backwards.
+    cmd.env_remove("WT_SESSION").env_remove("WT_PROFILE_ID");
+    #[cfg(windows)]
+    win_shell(&mut cmd);
+    // macOS: a login shell, as Terminal starts it, so ~/.zprofile runs (Homebrew's PATH).
+    #[cfg(target_os = "macos")]
+    cmd.arg("-l");
     let (cols, rows) = app.terminal.size;
     // Mochi: the cell's pixel size before the first frame of a first terminal draws it.
     let font = crate::mochi::terminal_font_id(app.cfg.font_size);
@@ -535,7 +1015,15 @@ fn follow(app: &mut App) {
     }
     let Some(s) = dir.to_str().filter(|s| !s.contains(char::is_control)) else { return };
     // Ctrl+E Ctrl+U first: whatever was typed and not sent goes.
+    #[cfg(unix)]
     sh.pty.write(format!("\x05\x15 cd -- '{}'\r", s.replace('\'', r"'\''")).as_bytes());
+    // Windows (PowerShell): Ctrl+Home and Ctrl+End clear the line, before and after the
+    // cursor. Its single quotes include the curly ones, each doubled inside.
+    #[cfg(windows)]
+    {
+        let q: String = s.chars().flat_map(|c| if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') { vec![c, c] } else { vec![c] }).collect();
+        sh.pty.write(format!("\x1b[1;5H\x1b[1;5F Set-Location -LiteralPath '{q}'\r").as_bytes());
+    }
     sh.dir = dir;
 }
 
@@ -617,20 +1105,24 @@ pub fn keys(app: &mut App, ctx: &egui::Context, events: &[Event]) {
                 }
             }
             Event::Text(t) => {
-                if mods.alt {
+                // macOS: Option composes letters (Terminal's default), so no Escape before.
+                if mods.alt && !cfg!(target_os = "macos") {
                     out.push(0x1b);
                 }
                 out.extend_from_slice(t.as_bytes());
             }
             Event::Ime(egui::ImeEvent::Commit(t)) => out.extend_from_slice(t.as_bytes()),
-            Event::Copy if mods.shift => {
+            // macOS: Cmd+C and Cmd+V copy and paste (Ctrl+C and Ctrl+V reach the shell as
+            // keys); elsewhere Ctrl+Shift+C and V do, and Ctrl+C, X, V go to the shell.
+            Event::Copy if mods.shift || cfg!(target_os = "macos") => {
                 if let Some((a, b)) = sh.sel {
                     ctx.copy_text(pty.shared.term().screen.text(a, b));
                 }
             }
             Event::Copy => out.push(0x03),
+            Event::Cut if cfg!(target_os = "macos") => {}
             Event::Cut => out.push(0x18),
-            Event::Paste(s) if mods.shift => paste(&mut out, s, bracketed),
+            Event::Paste(s) if mods.shift || (cfg!(target_os = "macos") && !s.is_empty()) => paste(&mut out, s, bracketed),
             Event::Paste(_) => out.push(0x16),
             _ => {}
         }
@@ -1054,6 +1546,8 @@ pub fn pane(app: &mut App, ui: &mut Ui, full: Rect, above: f32) {
     // ------------------------------------------------ cells
     let ansi = crate::mochi::ansi(app.cfg.theme).unwrap_or_else(|| ansi(&pal));
     let cur_shell = pane.shells.get(pane.cur);
+    // Mochi: right-to-left text that comes in visual order already (Claude Code on Windows).
+    let visual_order = cur_shell.is_some_and(|c| c.pty.sends_visual_order());
     let sel = cur_shell.and_then(|c| c.sel).map(|(a, b)| if a <= b { (a, b) } else { (b, a) });
     let (hits, hit_cur): (&[vt::Span], Option<usize>) = match cur_shell.and_then(|c| c.find.as_ref()).filter(|f| !f.bar.query.is_empty()) {
         Some(f) => (&f.hits, Some(f.cur)),
@@ -1074,8 +1568,9 @@ pub fn pane(app: &mut App, ui: &mut Ui, full: Rect, above: f32) {
             let mut laid = 0.0;
             let end = row.cells.iter().rposition(|c| c.ch() != ' ').map_or(0, |i| i + 1);
             // Mochi: a row with right-to-left text (Persian) shows its cells in reading
-            // order, each stretch of it laid as one piece of text; see `bidi_row`.
-            let lay = bidi_row(&row.cells[..end.min(s.cols)]);
+            // order, each stretch of it laid as one piece of text; see `bidi_row`. Claude
+            // Code's Windows build sends it in visual order already.
+            let lay = bidi_row(&row.cells[..end.min(s.cols)], visual_order);
             let mut drawn = vec![false; lay.as_ref().map_or(0, |l| l.pieces.len())];
             for i in 0..row.cells.len().min(s.cols) {
                 let (x, col) = match &lay {
@@ -1357,7 +1852,10 @@ fn link_at(s: &vt::Screen, n: u64, x: usize, probes: &mut Vec<(ProbeKey, Probe)>
         let probe: Probe = Arc::new(Mutex::new(None));
         let (slot, ctx, k) = (probe.clone(), ctx.clone(), key.clone());
         let _ = std::thread::Builder::new().name("terminal link".into()).spawn(move || {
-            let base = k.1.map(PathBuf::from).or_else(|| std::fs::read_link(format!("/proc/{}/cwd", k.2)).ok());
+            #[cfg(unix)]
+            let base = k.1.map(PathBuf::from).or_else(|| cwd_of(k.2));
+            #[cfg(windows)]
+            let base = k.1.map(PathBuf::from);
             let found = crate::termlink::resolve(&k.0, base.as_deref());
             if let Ok(mut s) = slot.lock() {
                 *s = Some(found);
@@ -1589,7 +2087,7 @@ impl Piece {
 /// bidi algorithm, run on each stretch between columns (box lines, two spaces or more),
 /// from its first letter. A stretch that starts with a Persian letter reads right to left
 /// as a whole; the bullets, dashes and numbers before it keep their place.
-pub(crate) fn bidi_row(cells: &[Cell]) -> Option<BidiRow> {
+pub(crate) fn bidi_row(cells: &[Cell], visual: bool) -> Option<BidiRow> {
     if !cells.iter().any(|c| rtl(c.ch())) {
         return None;
     }
@@ -1607,7 +2105,7 @@ pub(crate) fn bidi_row(cells: &[Cell]) -> Option<BidiRow> {
         while x < n && !sep(x) {
             x += 1;
         }
-        bidi_stretch(cells, start, x, &mut lay);
+        bidi_stretch(cells, start, x, visual, &mut lay);
     }
     lay.order = (0..n).collect();
     lay.order.sort_by_key(|&x| lay.at[x]);
@@ -1615,7 +2113,7 @@ pub(crate) fn bidi_row(cells: &[Cell]) -> Option<BidiRow> {
 }
 
 /// Mochi: lay cells `from..to` of a row, one stretch, in visual order.
-fn bidi_stretch(cells: &[Cell], from: usize, to: usize, lay: &mut BidiRow) {
+fn bidi_stretch(cells: &[Cell], from: usize, to: usize, visual: bool, lay: &mut BidiRow) {
     let units: Vec<usize> = (from..to).filter(|&x| cells[x].flags() & vt::SPACER == 0).collect();
     // The text starts at its first letter, or at the bracket or quote that opens it.
     let opens = |c: char| c.is_alphabetic() || mirror(c) != c || matches!(c, '"' | '\'' | '“' | '‘');
@@ -1627,32 +2125,15 @@ fn bidi_stretch(cells: &[Cell], from: usize, to: usize, lay: &mut BidiRow) {
         return;
     }
     let width = |x: usize| if cells[x].flags() & vt::WIDE != 0 { 2 } else { 1 };
-    let mut text = String::new();
-    let mut byte = Vec::with_capacity(body.len());
-    for &x in body {
-        byte.push(text.len());
-        cells[x].push_to(&mut text);
-    }
-    let level = if rtl(cells[strong].ch()) { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() };
-    let info = unicode_bidi::BidiInfo::new(&text, Some(level));
-    let Some(para) = info.paragraphs.first() else { return };
-    let (levels, runs) = info.visual_runs(para, para.range.clone());
-    let mut col = body[0];
     let mut seen: Vec<(usize, bool)> = Vec::with_capacity(body.len());
-    for run in runs {
-        let odd = levels[run.start].is_rtl();
-        let mut seq: Vec<usize> = (0..body.len()).filter(|&i| run.contains(&byte[i])).map(|i| body[i]).collect();
-        if odd {
-            seq.reverse();
-        }
-        for x in seq {
-            lay.at[x] = col;
-            if width(x) == 2 {
-                lay.at[x + 1] = col + 1;
-            }
-            col += width(x);
-            seen.push((x, odd));
-        }
+    if visual {
+        // In visual order already: the cells stay where they are.
+        seen.extend(body.iter().map(|&x| (x, false)));
+    } else {
+        bidi_order(cells, body, strong, lay, &mut seen);
+    }
+    if seen.is_empty() {
+        seen.extend(body.iter().map(|&x| (x, false)));
     }
     // egui sets every run of Persian letters (and Persian digits) right to left, so
     // those go back the other way.
@@ -1678,4 +2159,37 @@ fn bidi_stretch(cells: &[Cell], from: usize, to: usize, lay: &mut BidiRow) {
     }
     let to = body[body.len() - 1] + width(body[body.len() - 1]);
     lay.pieces.push(Piece { cells: cells_out, from: body[0], to });
+}
+
+/// Mochi: the cells of a stretch's text (`body`, from its first letter or bracket) in
+/// visual order, by the Unicode bidi algorithm, each with whether it reads right to left;
+/// `strong` is its first letter, whose direction is the stretch's.
+fn bidi_order(cells: &[Cell], body: &[usize], strong: usize, lay: &mut BidiRow, seen: &mut Vec<(usize, bool)>) {
+    let width = |x: usize| if cells[x].flags() & vt::WIDE != 0 { 2 } else { 1 };
+    let mut text = String::new();
+    let mut byte = Vec::with_capacity(body.len());
+    for &x in body {
+        byte.push(text.len());
+        cells[x].push_to(&mut text);
+    }
+    let level = if rtl(cells[strong].ch()) { unicode_bidi::Level::rtl() } else { unicode_bidi::Level::ltr() };
+    let info = unicode_bidi::BidiInfo::new(&text, Some(level));
+    let Some(para) = info.paragraphs.first() else { return };
+    let (levels, runs) = info.visual_runs(para, para.range.clone());
+    let mut col = body[0];
+    for run in runs {
+        let odd = levels[run.start].is_rtl();
+        let mut seq: Vec<usize> = (0..body.len()).filter(|&i| run.contains(&byte[i])).map(|i| body[i]).collect();
+        if odd {
+            seq.reverse();
+        }
+        for x in seq {
+            lay.at[x] = col;
+            if width(x) == 2 {
+                lay.at[x + 1] = col + 1;
+            }
+            col += width(x);
+            seen.push((x, odd));
+        }
+    }
 }

@@ -199,7 +199,13 @@ pub fn of(e: &Entry) -> Option<Look> {
 /// Draw `e` in its own look; false when it has none (the caller draws the usual icon).
 pub fn paint(p: &Painter, rect: Rect, e: &Entry) -> bool {
     frame(p.ctx());
-    let Some(look) = of(e) else { return false };
+    // Windows and macOS have no icon theme: every folder is drawn in this art, plain ones
+    // in its blue.
+    let look = match of(e) {
+        Some(l) => l,
+        None if !cfg!(target_os = "linux") && e.is_dir => Look::default(),
+        None => return false,
+    };
     paint_look(p, rect, &look, true);
     if e.is_link {
         crate::theme::paint_link_badge(p, rect);
@@ -223,6 +229,7 @@ pub fn paint_named(ui: &Ui, icon: Rect, e: &Entry, name: &str, font_size: f32, f
     let look = of(e);
     match &look {
         Some(l) => paint_look(p, icon, l, false),
+        None if !cfg!(target_os = "linux") => paint_look(p, icon, &Look::default(), false),
         None => {
             if !crate::icons::entry(p, icon, e) {
                 crate::theme::paint_icon(p, icon, crate::theme::FileCat::Folder, "", e.is_link);
@@ -257,16 +264,54 @@ pub fn paint_named(ui: &Ui, icon: Rect, e: &Entry, name: &str, font_size: f32, f
 
 // ------------------------------------------------------------------ on disk
 
+#[cfg(unix)]
 fn cpath(p: &Path) -> Option<std::ffi::CString> {
     use std::os::unix::ffi::OsStrExt;
     std::ffi::CString::new(p.as_os_str().as_bytes()).ok()
 }
 
+/// Windows: the look is kept in the folder's NTFS stream `mochi.look` ("Folder:mochi.look"),
+/// which moves and renames with it as the attribute does on Linux.
+#[cfg(windows)]
+fn stream(p: &Path) -> PathBuf {
+    let mut s = p.as_os_str().to_owned();
+    s.push(":mochi.look");
+    PathBuf::from(s)
+}
+
+#[cfg(windows)]
+pub fn read(p: &Path) -> Look {
+    std::fs::read_to_string(stream(p)).map(|s| Look::parse(&s)).unwrap_or_default()
+}
+
+#[cfg(windows)]
+pub fn write(p: &Path, look: &Look) -> Result<(), String> {
+    let v = look.attr();
+    let r = if v.is_empty() {
+        match std::fs::remove_file(stream(p)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            r => r,
+        }
+    } else {
+        std::fs::write(stream(p), v.as_bytes())
+    };
+    match r {
+        Ok(()) => {
+            set_cached(p, look.clone());
+            Ok(())
+        }
+        // FAT and exFAT drives have no streams: the name with a colon is refused.
+        Err(e) if e.raw_os_error() == Some(123) => Err("this drive can't keep a folder look".into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// A folder's look as it is on disk.
+#[cfg(unix)]
 pub fn read(p: &Path) -> Look {
     let Some(c) = cpath(p) else { return Look::default() };
     let mut buf = [0u8; 256];
-    let n = unsafe { libc::getxattr(c.as_ptr(), ATTR.as_ptr().cast(), buf.as_mut_ptr().cast(), buf.len()) };
+    let n = unsafe { crate::compat::xattr::getxattr(c.as_ptr(), ATTR.as_ptr().cast(), buf.as_mut_ptr().cast(), buf.len()) };
     if n <= 0 {
         return Look::default();
     }
@@ -274,14 +319,15 @@ pub fn read(p: &Path) -> Look {
 }
 
 /// Give `p` this look (the usual look removes the attribute).
+#[cfg(unix)]
 pub fn write(p: &Path, look: &Look) -> Result<(), String> {
     let c = cpath(p).ok_or("bad path")?;
     let v = look.attr();
     let r = if v.is_empty() {
-        let r = unsafe { libc::removexattr(c.as_ptr(), ATTR.as_ptr().cast()) };
-        if r != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ENODATA) { 0 } else { r }
+        let r = unsafe { crate::compat::xattr::removexattr(c.as_ptr(), ATTR.as_ptr().cast()) };
+        if r != 0 && std::io::Error::last_os_error().raw_os_error() == Some(crate::compat::xattr::ENODATA) { 0 } else { r }
     } else {
-        unsafe { libc::setxattr(c.as_ptr(), ATTR.as_ptr().cast(), v.as_ptr().cast(), v.len(), 0) }
+        unsafe { crate::compat::xattr::setxattr(c.as_ptr(), ATTR.as_ptr().cast(), v.as_ptr().cast(), v.len(), 0) }
     };
     if r == 0 {
         set_cached(p, look.clone());
@@ -474,7 +520,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context, st: &mut State) -> bool {
                                 let (r, resp) = ui.allocate_exact_size(vec2(swatch, swatch), Sense::click());
                                 let (fill, tip) = match c {
                                     Some(i) => (COLOURS[*i].1, COLOURS[*i].0),
-                                    None => (THEME[1], "The icon theme's own"),
+                                    None => (THEME[1], if !cfg!(target_os = "linux") { "Mochi's blue" } else { "The icon theme's own" }),
                                 };
                                 let on = match c {
                                     Some(i) => st.pick.colour == COLOURS[*i].0,

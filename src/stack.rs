@@ -95,7 +95,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, t: &mut Tab, env: &mut Env) {
     // The wheel, either way, flips one item per notch; a touchpad's glide adds up to items.
     // From the wheel's own events, not the smoothed scroll: the row eases already, and
     // easing twice lags.
-    if ui.rect_contains_pointer(rect) && !ui.input(|i| i.modifiers.ctrl) {
+    if ui.rect_contains_pointer(rect) && !ui.input(|i| i.modifiers.command) {
         let notch = ctx.options(|o| o.input_options.line_scroll_speed).max(1.0);
         let d: f32 = ui.input(|i| {
             i.events

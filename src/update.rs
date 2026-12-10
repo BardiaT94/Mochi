@@ -13,15 +13,25 @@ use std::time::Duration;
 /// Where the releases are.
 pub const REPO: &str = "BardiaT94/Mochi";
 /// A release's files for this machine's processor: the program, and its SHA-256 as
-/// `sha256sum` writes it ("maia-linux-x86_64", "maia-linux-aarch64").
-#[cfg(target_arch = "aarch64")]
+/// `sha256sum` writes it ("mochi-linux-x86_64", "mochi-linux-aarch64"); on Windows the
+/// installer and its SHA-256.
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 pub const ASSET: &str = "mochi-linux-aarch64";
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
 pub const ASSET: &str = "mochi-linux-x86_64";
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 pub const SUMS: &str = "mochi-linux-aarch64.sha256";
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(all(target_os = "linux", not(target_arch = "aarch64")))]
 pub const SUMS: &str = "mochi-linux-x86_64.sha256";
+/// macOS: the app, zipped (one Universal build for Apple silicon and Intel).
+#[cfg(target_os = "macos")]
+pub const ASSET: &str = "Mochi-macos.zip";
+#[cfg(target_os = "macos")]
+pub const SUMS: &str = "Mochi-macos.zip.sha256";
+#[cfg(windows)]
+pub const ASSET: &str = "MochiSetup.exe";
+#[cfg(windows)]
+pub const SUMS: &str = "MochiSetup.exe.sha256";
 /// This machine's processor as the packages name it.
 #[cfg(target_arch = "aarch64")]
 const ARCH: &str = "aarch64";
@@ -252,9 +262,23 @@ fn runs(_: &Path, _: &str) -> bool {
     true
 }
 
-/// SHA-256 of a file, by coreutils' sha256sum.
+/// SHA-256 of a file, by certutil (every Windows has it).
+#[cfg(windows)]
 fn sha256(path: &Path) -> Option<String> {
-    let mut c = crate::media::tool("sha256sum");
+    let mut c = crate::media::tool("certutil");
+    c.arg("-hashfile").arg(path).arg("SHA256");
+    let out = String::from_utf8_lossy(&crate::media::output(c, Duration::from_secs(60))?).into_owned();
+    // Its second line is the hash (older Windows put spaces between the bytes).
+    out.lines().map(|l| l.replace(' ', "")).find(|l| l.len() == 64 && l.bytes().all(|b| b.is_ascii_hexdigit())).map(|h| h.to_ascii_lowercase())
+}
+
+/// SHA-256 of a file, by coreutils' sha256sum (macOS: by shasum, which writes the same).
+#[cfg(not(windows))]
+fn sha256(path: &Path) -> Option<String> {
+    let mut c = if cfg!(target_os = "macos") { crate::media::tool("shasum") } else { crate::media::tool("sha256sum") };
+    if cfg!(target_os = "macos") {
+        c.args(["-a", "256"]);
+    }
     c.arg(path);
     parse_sum(&String::from_utf8_lossy(&crate::media::output(c, Duration::from_secs(60))?))
 }
@@ -321,6 +345,14 @@ impl Updater {
         if self.busy() {
             return;
         }
+        #[cfg(windows)]
+        if cfg!(not(test)) {
+            return win::download(self.state.clone(), self.fetch.clone(), r, ctx.clone());
+        }
+        #[cfg(target_os = "macos")]
+        if cfg!(not(test)) {
+            return mac::download(self.state.clone(), self.fetch.clone(), r, ctx.clone());
+        }
         *self.state.lock().unwrap_or_else(|e| e.into_inner()) = State::Downloading(r.version.clone());
         // The tools are this thread's (a simulation's fakes are set per thread).
         let tools = crate::drives::Tools::current();
@@ -345,6 +377,27 @@ impl Updater {
 
     /// Start the new version in a moment and close this one (its window, and so the app).
     pub fn restart(&self, ctx: &egui::Context) {
+        // Windows: the installer, quiet, waits for this window to close, puts every file in
+        // place and starts the new version.
+        #[cfg(windows)]
+        if cfg!(not(test)) {
+            if win::run_setup(&["/S", "/RUN"]) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            return;
+        }
+        // macOS: the new app, already in place of this one, opened again once this closes.
+        #[cfg(target_os = "macos")]
+        if cfg!(not(test)) {
+            if let Some(app) = mac::bundle() {
+                let mut c = std::process::Command::new("sh");
+                c.args(["-c", "sleep 1; exec open -n \"$0\""]).arg(&app).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+                if c.spawn().is_ok() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            return;
+        }
         // An AppImage's program is on a mount that goes away with this process.
         let exe = self.appimage.clone().unwrap_or_else(|| self.exe.clone());
         let mut c = std::process::Command::new("setsid");
@@ -373,6 +426,30 @@ impl Updater {
 /// went.
 pub fn update_now() -> Result<String, String> {
     let fetch: Fetch = Arc::new(curl);
+    #[cfg(windows)]
+    {
+        let body = fetch(&format!("https://api.github.com/repos/{REPO}/releases/latest"), None)?;
+        let r = parse_release(&body).ok_or("The latest release has no installer")?;
+        let current = current();
+        if !newer(current, &r.version) {
+            return Ok(format!("Mochi {current} is the latest"));
+        }
+        win::fetch_setup(&r, &fetch)?;
+        return if win::run_setup(&["/S"]) { Ok(format!("Installing Mochi {}", r.version.trim_start_matches('v'))) } else { Err("Couldn't start the installer".into()) };
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let body = fetch(&format!("https://api.github.com/repos/{REPO}/releases/latest"), None)?;
+        let r = parse_release(&body).ok_or("The latest release has no build for macOS")?;
+        let current = current();
+        if !newer(current, &r.version) {
+            return Ok(format!("Mochi {current} is the latest"));
+        }
+        mac::fetch_app(&r, &fetch)?;
+        return Ok(format!("Updated Mochi {current} to {}; start it again to use it", r.version.trim_start_matches('v')));
+    }
+    #[allow(unreachable_code)]
+    {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let body = fetch(&format!("https://api.github.com/repos/{REPO}/releases/latest"), None)?;
     let r = parse_release(&body).ok_or("The latest release has no build for this system")?;
@@ -387,6 +464,122 @@ pub fn update_now() -> Result<String, String> {
     }
     apply(&r, &how, &exe, &work_dir(), &fetch, tools.as_ref(), &|| {})?;
     Ok(format!("Updated Mochi {current} to {}; start it again to use it", r.version.trim_start_matches('v')))
+    }
+}
+
+/// Windows: updates come as the release's installer, checked against its SHA-256 and run
+/// quietly once the user restarts.
+#[cfg(windows)]
+mod win {
+    use super::*;
+
+    /// Where the downloaded installer waits.
+    pub fn setup_path() -> PathBuf {
+        work_dir().join("MochiSetup.exe")
+    }
+
+    /// The installer of release `r`, downloaded and checked.
+    pub fn fetch_setup(r: &Release, fetch: &Fetch) -> Result<(), String> {
+        let want = fetch_sum(&r.sum, fetch)?;
+        let to = setup_path();
+        std::fs::create_dir_all(work_dir()).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&to);
+        fetch(&r.bin, Some(&to))?;
+        let head = std::fs::read(&to).map_err(|e| e.to_string())?;
+        if !head.starts_with(b"MZ") || sha256(&to).as_deref() != Some(want.as_str()) {
+            let _ = std::fs::remove_file(&to);
+            return Err("The download doesn't match the release's checksum".into());
+        }
+        Ok(())
+    }
+
+    pub fn download(state: Arc<Mutex<State>>, fetch: Fetch, r: Release, ctx: egui::Context) {
+        *state.lock().unwrap_or_else(|e| e.into_inner()) = State::Downloading(r.version.clone());
+        std::thread::spawn(move || {
+            let next = match fetch_setup(&r, &fetch) {
+                Ok(()) => State::Ready(r.version.clone()),
+                Err(e) => State::Failed(e),
+            };
+            *state.lock().unwrap_or_else(|e| e.into_inner()) = next;
+            ctx.request_repaint();
+        });
+    }
+
+    /// Start the downloaded installer with `args`, apart from this process.
+    pub fn run_setup(args: &[&str]) -> bool {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        std::process::Command::new(setup_path()).args(args).creation_flags(DETACHED_PROCESS).spawn().is_ok()
+    }
+}
+
+/// macOS: updates come as the zipped app, checked against its SHA-256, unpacked and put
+/// in place of the running app's bundle (the running copy keeps its files open), which
+/// "Restart to use" then opens again.
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::*;
+
+    /// The running app's bundle (…/Mochi.app), when it runs from one.
+    pub fn bundle() -> Option<PathBuf> {
+        let exe = std::env::current_exe().ok().and_then(|e| std::fs::canonicalize(e).ok())?;
+        exe.ancestors().nth(3).filter(|a| a.extension().is_some_and(|x| x == "app")).map(Path::to_path_buf)
+    }
+
+    /// Release `r`'s app downloaded, checked and put in place of this one.
+    pub fn fetch_app(r: &Release, fetch: &Fetch) -> Result<(), String> {
+        let app = bundle().ok_or("Mochi isn't running from Mochi.app; download the new version from GitHub")?;
+        let want = fetch_sum(&r.sum, fetch)?;
+        let work = work_dir();
+        std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+        let zip = work.join(ASSET);
+        let _ = std::fs::remove_file(&zip);
+        fetch(&r.bin, Some(&zip))?;
+        if sha256(&zip).as_deref() != Some(want.as_str()) {
+            let _ = std::fs::remove_file(&zip);
+            return Err("The download doesn't match the release's checksum".into());
+        }
+        let out = work.join("unpacked");
+        let _ = std::fs::remove_dir_all(&out);
+        let mut c = crate::media::tool("ditto");
+        c.args(["-x", "-k"]).arg(&zip).arg(&out);
+        let ok = crate::media::output(c, Duration::from_secs(120)).is_some();
+        let _ = std::fs::remove_file(&zip);
+        let new = out.join("Mochi.app");
+        if !ok || !new.join("Contents/MacOS").is_dir() {
+            let _ = std::fs::remove_dir_all(&out);
+            return Err("The download couldn't be unpacked".into());
+        }
+        // The old app aside, the new one in its place; the old one back if that fails.
+        let old = app.with_extension("app.old");
+        let _ = std::fs::remove_dir_all(&old);
+        std::fs::rename(&app, &old).map_err(|e| format!("Can't replace {}: {e}", app.display()))?;
+        let moved = std::fs::rename(&new, &app).or_else(|_| {
+            let mut c = crate::media::tool("ditto");
+            c.arg(&new).arg(&app);
+            crate::media::output(c, Duration::from_secs(120)).map(|_| ()).ok_or_else(|| std::io::Error::other("ditto failed"))
+        });
+        let _ = std::fs::remove_dir_all(&out);
+        if let Err(e) = moved {
+            let _ = std::fs::remove_dir_all(&app);
+            let _ = std::fs::rename(&old, &app);
+            return Err(format!("Can't replace {}: {e}", app.display()));
+        }
+        let _ = std::fs::remove_dir_all(&old);
+        Ok(())
+    }
+
+    pub fn download(state: Arc<Mutex<State>>, fetch: Fetch, r: Release, ctx: egui::Context) {
+        *state.lock().unwrap_or_else(|e| e.into_inner()) = State::Downloading(r.version.clone());
+        std::thread::spawn(move || {
+            let next = match fetch_app(&r, &fetch) {
+                Ok(()) => State::Ready(r.version.clone()),
+                Err(e) => State::Failed(e),
+            };
+            *state.lock().unwrap_or_else(|e| e.into_inner()) = next;
+            ctx.request_repaint();
+        });
+    }
 }
 
 /// Put release `r` in place for an install of kind `how`. `installing` is told when the
@@ -466,7 +659,7 @@ fn replace_checked(target: &Path, url: &str, want: &str, fetch: &Fetch, version:
         if sha256(&tmp).as_deref() != Some(want) {
             return Err("The download doesn't match the release's checksum".to_string());
         }
-        use std::os::unix::fs::PermissionsExt;
+        use crate::compat::fs::PermissionsExt;
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
         if !runs(&tmp, version) {
             return Err("This release doesn't run on this system; Mochi is unchanged".to_string());

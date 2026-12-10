@@ -204,6 +204,8 @@ pub fn apps() -> &'static Apps {
         for d in data_dirs().iter().rev() {
             scan_apps(&d.join("applications"), "", &mut apps);
         }
+        #[cfg(target_os = "macos")]
+        mac_apps(&mut apps);
         let mut defaults: HashMap<String, Vec<String>> = HashMap::new();
         let mut added: HashMap<String, Vec<String>> = HashMap::new();
         let mut removed: HashMap<String, Vec<String>> = HashMap::new();
@@ -265,6 +267,26 @@ pub fn apps() -> &'static Apps {
         list.sort_by_key(|a| a.name.to_lowercase());
         Apps { apps: list, defaults, added, removed, cache }
     })
+}
+
+/// macOS: every app in the Applications folders, opened through `open -a`. Their file
+/// types are not read, so they are offered under "Other application…".
+#[cfg(target_os = "macos")]
+fn mac_apps(out: &mut HashMap<String, App>) {
+    let mut dirs: Vec<PathBuf> = ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"].map(PathBuf::from).to_vec();
+    if let Some(h) = dirs::home_dir() {
+        dirs.push(h.join("Applications"));
+    }
+    for d in dirs {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for de in rd.flatten() {
+            let p = de.path();
+            let Some(name) = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".app")).map(String::from) else { continue };
+            let quoted = p.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
+            let id = format!("mac:{}", p.display());
+            out.insert(id.clone(), App { id, name, exec: format!("open -a \"{quoted}\" %F"), mimes: vec![], terminal: false, hidden: false, icon: String::new() });
+        }
+    }
 }
 
 fn scan_apps(dir: &Path, prefix: &str, out: &mut HashMap<String, App>) {
@@ -432,8 +454,9 @@ pub fn spawn_detached(#[allow(unused_mut)] mut cmd: Command) -> Result<(), Strin
     }
     #[allow(unreachable_code)]
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(unix)]
     unsafe {
-        use std::os::unix::process::CommandExt;
+        use crate::compat::process::CommandExt;
         cmd.pre_exec(|| {
             libc::setsid();
             Ok(())
@@ -442,7 +465,26 @@ pub fn spawn_detached(#[allow(unused_mut)] mut cmd: Command) -> Result<(), Strin
     cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
+/// An app by its id: a desktop entry, or on Windows one of the shell's handlers.
+pub fn app_by_id(id: &str) -> Option<App> {
+    #[cfg(windows)]
+    if id.starts_with(crate::assoc::PREFIX) {
+        return crate::assoc::by_id(id);
+    }
+    apps().by_id(id).cloned()
+}
+
 pub fn launch(app: &App, paths: &[PathBuf], cwd: Option<&Path>) -> Result<(), String> {
+    #[cfg(windows)]
+    if let Some(name) = app.exec.strip_prefix(crate::assoc::PREFIX) {
+        #[cfg(test)]
+        {
+            LAUNCHED.lock().unwrap_or_else(|e| e.into_inner()).push(app.exec.clone());
+            return Ok(());
+        }
+        #[allow(unreachable_code)]
+        return crate::assoc::open_with(name, paths);
+    }
     let mut argv = expand_exec(&app.exec, paths, &app.name);
     if argv.is_empty() {
         return Err("empty Exec".into());
@@ -523,14 +565,29 @@ pub fn open_default(path: &Path) -> Result<(), String> {
     if let Some(app) = apps().default_for(&mime) {
         return launch(app, &[path.to_path_buf()], path.parent());
     }
-    let mut c = Command::new("xdg-open");
-    c.arg(path);
-    spawn_detached(c)
+    // Windows: the app the system has for the file's type.
+    #[cfg(windows)]
+    return crate::compat::win::shell_open(path.as_os_str(), path.parent());
+    #[cfg(unix)]
+    {
+        let mut c = Command::new(OPENER);
+        c.arg(path);
+        spawn_detached(c)
+    }
 }
+
+/// What opens a file or address with the desktop's own choice.
+#[cfg(target_os = "macos")]
+const OPENER: &str = "open";
+#[cfg(not(target_os = "macos"))]
+const OPENER: &str = "xdg-open";
 
 /// A web or mail address, with the desktop's handler for it.
 pub fn open_uri(uri: &str) -> Result<(), String> {
-    let mut c = Command::new("xdg-open");
+    #[cfg(windows)]
+    return crate::compat::win::shell_open(std::ffi::OsStr::new(uri), None);
+    #[cfg_attr(windows, allow(unreachable_code))]
+    let mut c = Command::new(OPENER);
     c.arg(uri);
     spawn_detached(c)
 }
@@ -555,6 +612,42 @@ pub fn which(bin: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Windows: Windows Terminal when installed, else PowerShell in a console of its own.
+#[cfg(windows)]
+pub fn open_terminal(dir: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NEW_CONSOLE: u32 = 0x10;
+    let mut c = Command::new("wt.exe");
+    c.arg("-d").arg(dir);
+    if c.spawn().is_ok() {
+        return Ok(());
+    }
+    let mut c = Command::new("powershell.exe");
+    c.arg("-NoExit").current_dir(dir).creation_flags(CREATE_NEW_CONSOLE);
+    c.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// macOS: Terminal, or the app named in `$TERMINAL` (iTerm, Ghostty), opened on `dir`.
+#[cfg(target_os = "macos")]
+pub fn open_terminal(dir: &Path) -> Result<(), String> {
+    let app = std::env::var("TERMINAL").ok().filter(|t| !t.is_empty()).unwrap_or_else(|| "Terminal".into());
+    let mut c = Command::new("open");
+    c.arg("-a").arg(app).arg(dir);
+    spawn_detached(c)
+}
+
+/// macOS: `argv` run in a new Terminal window, in `dir`, through AppleScript.
+#[cfg(target_os = "macos")]
+pub fn run_in_terminal(dir: &Path, argv: &[String]) -> Result<(), String> {
+    let q = |s: &str| crate::clipboard::quote_if_needed(s);
+    let line = format!("cd {} && {}", q(&dir.to_string_lossy()), argv.iter().map(|a| q(a)).collect::<Vec<_>>().join(" "));
+    let script = format!("tell application \"Terminal\"\n activate\n do script \"{}\"\nend tell", line.replace('\\', "\\\\").replace('"', "\\\""));
+    let mut c = Command::new("osascript");
+    c.arg("-e").arg(script);
+    spawn_detached(c)
+}
+
+#[cfg(target_os = "linux")]
 pub fn open_terminal(dir: &Path) -> Result<(), String> {
     let argv = terminal_argv();
     let mut c = Command::new(&argv[0]);
@@ -586,6 +679,7 @@ pub fn open_terminal(dir: &Path) -> Result<(), String> {
 
 /// `argv` started in the user's terminal, in `dir`. Each terminal takes the folder and
 /// the program its own way; the rest take `-e` and the folder they are started in.
+#[cfg(not(target_os = "macos"))]
 pub fn run_in_terminal(dir: &Path, argv: &[String]) -> Result<(), String> {
     let t = terminal_argv();
     let mut c = Command::new(&t[0]);

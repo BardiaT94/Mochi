@@ -323,7 +323,7 @@ pub struct App {
     /// Whether Maia is the desktop's file manager: 0 not known yet, 1 no, 2 yes, 3 asking.
     default_fm: std::sync::Arc<std::sync::atomic::AtomicU8>,
     /// Messages from background work, shown as toasts.
-    notes: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    pub(crate) notes: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     /// Files opened from archives that want a password: (archive, refused, file).
     pw_asks: std::sync::Arc<std::sync::Mutex<Vec<(PathBuf, bool, PathBuf)>>>,
     /// The archive folder the password was last asked for (asked once per landing).
@@ -1064,6 +1064,9 @@ impl App {
                 }
                 }
             }
+            // Windows brings forward only a window that isn't minimised.
+            #[cfg(windows)]
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
     }
@@ -1850,6 +1853,7 @@ impl App {
         {
             self.trim_pending_since = None;
             self.trim_after = None;
+            #[cfg(target_os = "linux")]
             unsafe {
                 libc::malloc_trim(0);
             }
@@ -3283,7 +3287,7 @@ impl App {
                 for p in paths {
                     let name = format!("{} (link)", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
                     let dest = fsx::unique_dest(&dir, &name);
-                    if let Err(e) = std::os::unix::fs::symlink(&p, &dest) {
+                    if let Err(e) = crate::compat::fs::symlink(&p, &dest) {
                         self.toast(format!("Couldn't create link: {e}"));
                     } else {
                         made.push(dest);
@@ -3729,6 +3733,13 @@ impl App {
 
     /// Start a copy/move, asking about conflicts first.
     pub fn begin_transfer(&mut self, srcs: Vec<PathBuf>, dest: PathBuf, mv: bool) {
+        // Windows: C:\Windows\Fonts takes only an administrator's copy; fonts pasted or
+        // dropped into a fonts folder are installed for this user instead, as Explorer does.
+        #[cfg(windows)]
+        if crate::winfonts::is_fonts_dir(&dest) && crate::fontview::all_installable(&srcs) {
+            crate::fontview::start_install_many(self, srcs);
+            return;
+        }
         // Into an archive: a job that rewrites it.
         if crate::archive::split(&dest).is_some() && !dest.is_dir() {
             crate::archwrite::add(self, srcs, &dest, mv);
@@ -4105,7 +4116,7 @@ impl App {
                 if link {
                     for p in &paths {
                         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        let _ = std::os::unix::fs::symlink(p, fsx::unique_dest(&dest, &name));
+                        let _ = crate::compat::fs::symlink(p, fsx::unique_dest(&dest, &name));
                     }
                     return;
                 }
@@ -4114,7 +4125,7 @@ impl App {
                 let copy = copy || (self.ext_drop == Some(false) && !ctx.input(|i| i.modifiers.shift));
                 // Default: move within a filesystem, copy across.
                 let same_fs = {
-                    use std::os::unix::fs::MetadataExt;
+                    use crate::compat::fs::MetadataExt;
                     let d = std::fs::metadata(&dest).map(|m| m.dev()).ok();
                     paths.iter().all(|p| std::fs::metadata(p).map(|m| Some(m.dev()) == d).unwrap_or(false))
                 };
@@ -4194,8 +4205,12 @@ impl App {
         }
         // Archives open like folders; what is inside one is extracted to be opened.
         let archive = !e.is_dir && !in_archive && crate::archive::is_archive(&e.name) && crate::archive::available();
+        // macOS: an app is a folder that Finder starts (Cmd opens it as a folder).
+        let mac_app = cfg!(target_os = "macos") && e.is_dir && !in_archive && e.name.to_lowercase().ends_with(".app") && !mods.command;
         if in_archive && !e.is_dir {
             self.open_from_archive(e.path);
+        } else if mac_app {
+            self.actions.push(Action::OpenFile(e.path));
         } else if e.is_dir || archive {
             if mods.ctrl || mods.command {
                 self.actions.push(Action::NewTab { panel, path: e.path, select: None, focus: false });

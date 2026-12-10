@@ -1,3 +1,56 @@
+# Mochi
+
+Mochi is [Maia](https://github.com/yappologistic/Maia), the fast keyboard-first file
+manager, redesigned in Catppuccin. One code base builds it for Linux, Windows and macOS.
+
+## Install
+
+Everything is on the [latest release](https://github.com/BardiaT94/Mochi/releases/latest).
+
+- **Linux** (x86_64): download `mochi-linux-x86_64`, then
+  `chmod +x mochi-linux-x86_64 && ./mochi-linux-x86_64 --install`.
+- **Windows** 10 (1809) or 11, 64-bit: download `MochiSetup.exe` and run it. It installs
+  for your user only, with no admin rights, and adds Mochi to the Start menu. Until the
+  installer is code-signed, SmartScreen warns the first time: choose "More info", then
+  "Run anyway". `mochi-windows.zip` holds the same program without an installer. On a PC
+  without a working OpenGL driver (a virtual machine, Remote Desktop), Mochi starts its
+  bundled software renderer by itself.
+- **macOS** 11 or newer, Apple silicon or Intel: download `Mochi.dmg`, open it and drag
+  Mochi to Applications. It is not notarized by Apple yet, so the first start is refused
+  once: open it, then in System Settings > Privacy & Security click "Open Anyway".
+
+Once installed, Mochi looks for new versions once a day and offers them in its ⋮ menu.
+
+## Build
+
+`cargo build` on Linux. Windows is cross-compiled from Linux: see [WINDOWS.md](WINDOWS.md)
+for how the port is organised and how to build the installer. The Mac app is built on a
+Mac: see [MACOS.md](MACOS.md). Windows and macOS releases are built by GitHub Actions
+([release.yml](.github/workflows/release.yml)) from a tagged commit.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io),
+certificate by [SignPath Foundation](https://signpath.org).
+
+- Committers and reviewers: [BardiaT94](https://github.com/BardiaT94)
+- Approvers: [BardiaT94](https://github.com/BardiaT94)
+
+Only builds made by this repository's GitHub Actions workflow from a tagged release are
+signed.
+
+### Privacy
+
+Mochi sends no data about you or your files. It contacts the network only:
+
+- once a day, to ask api.github.com whether a newer release exists (turn this off with
+  `auto_update_check` in the settings file);
+- when you ask it to, for example to connect to a server or open a web link.
+
+---
+
+The rest of this page is Maia's own README.
+
 # Maia
 
 A fast, keyboard-first file manager for Linux, written in Rust with egui. One binary

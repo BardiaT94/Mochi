@@ -1,7 +1,7 @@
 //! Filesystem access: fast directory listing, recursive walking, mounts, formatting.
 
 use std::fs;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use crate::compat::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -43,7 +43,7 @@ impl Entry {
         let lmeta = fs::symlink_metadata(path).ok()?;
         let is_link = lmeta.file_type().is_symlink();
         let special = {
-            use std::os::unix::fs::FileTypeExt;
+            use crate::compat::fs::FileTypeExt;
             let t = lmeta.file_type();
             t.is_socket() || t.is_fifo() || t.is_block_device() || t.is_char_device()
         };
@@ -67,12 +67,17 @@ impl Entry {
             created: meta.created().ok(),
             accessed: meta.accessed().ok(),
             mode: meta.permissions().mode(),
-            uid: std::os::unix::fs::MetadataExt::uid(&meta),
+            uid: crate::compat::fs::MetadataExt::uid(&meta),
             ext_at: 0,
             rel_at: 0,
             depth: 0,
         };
         e.set_name(name);
+        // macOS: what Finder hides besides dot files (~/Library, /usr, /bin and the rest).
+        #[cfg(target_os = "macos")]
+        if std::os::macos::fs::MetadataExt::st_flags(&meta) & libc::UF_HIDDEN != 0 {
+            e.hidden = true;
+        }
         Some(e)
     }
 
@@ -248,6 +253,35 @@ pub const WALK_LIMIT: usize = 1_000_000;
 
 /// Kernel pseudo-filesystems (procfs, sysfs, cgroups, debugfs…): enormous, endless or
 /// with side effects on read; never walked recursively or measured.
+/// Windows has no such file systems.
+#[cfg(windows)]
+pub fn is_virtual_fs(_p: &Path) -> bool {
+    false
+}
+
+/// macOS: its file systems by name (the numbers in `f_type` are its own).
+#[cfg(target_os = "macos")]
+fn fs_name(p: &Path) -> Option<String> {
+    let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).ok()?;
+    let mut s: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c.as_ptr(), &mut s) } != 0 {
+        return None;
+    }
+    let v: Vec<u8> = s.f_fstypename.iter().take_while(|&&c| c != 0).map(|&c| c as u8).collect();
+    Some(String::from_utf8_lossy(&v).into_owned())
+}
+
+#[cfg(target_os = "macos")]
+pub fn is_virtual_fs(p: &Path) -> bool {
+    fs_name(p).is_some_and(|n| matches!(n.as_str(), "devfs" | "autofs" | "fdesc"))
+}
+
+#[cfg(target_os = "macos")]
+pub fn is_network_fs(p: &Path) -> bool {
+    fs_name(p).is_some_and(|n| matches!(n.as_str(), "nfs" | "smbfs" | "afpfs" | "webdav" | "cifs" | "ftp" | "macfuse" | "osxfuse"))
+}
+
+#[cfg(target_os = "linux")]
 pub fn is_virtual_fs(p: &Path) -> bool {
     let Ok(c) = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()) else { return false };
     let mut s: libc::statfs = unsafe { std::mem::zeroed() };
@@ -277,6 +311,21 @@ pub fn is_virtual_fs(p: &Path) -> bool {
 }
 
 /// NFS, SMB/CIFS, AFS, Ceph and similar network filesystems (slow, may hang on a dead server).
+/// Windows: a mapped network drive or a \\server\share path.
+#[cfg(windows)]
+pub fn is_network_fs(p: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    match p.components().next() {
+        Some(Component::Prefix(pre)) => match pre.kind() {
+            Prefix::UNC(..) | Prefix::VerbatimUNC(..) => true,
+            Prefix::Disk(d) | Prefix::VerbatimDisk(d) => crate::compat::win::drive_is_remote(d),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+#[cfg(target_os = "linux")]
 pub fn is_network_fs(p: &Path) -> bool {
     let Ok(c) = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()) else { return false };
     let mut s: libc::statfs = unsafe { std::mem::zeroed() };
@@ -294,6 +343,26 @@ pub fn is_network_fs(p: &Path) -> bool {
         0x01021997, // 9p (v9fs)
     ];
     NETWORK.contains(&(s.f_type as i64))
+}
+
+/// What makes a file the same file under another path: (device, inode) on Unix; on
+/// Windows, which has no inode in its metadata, the volume and file index, else the path.
+pub fn file_id(p: &Path, m: &fs::Metadata) -> (u64, u64) {
+    #[cfg(unix)]
+    {
+        let _ = p;
+        (m.dev(), m.ino())
+    }
+    #[cfg(windows)]
+    {
+        use std::hash::{Hash as _, Hasher as _};
+        let _ = m;
+        crate::compat::win::file_id(p).unwrap_or_else(|| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            p.hash(&mut h);
+            (u64::MAX, h.finish())
+        })
+    }
 }
 
 impl Drop for Walk {
@@ -330,7 +399,7 @@ fn walk_worker(
     // Directories already queued, by (device, inode): bind mounts can loop back on themselves.
     let mut seen = std::collections::HashSet::new();
     if let Ok(m) = fs::metadata(root) {
-        seen.insert((m.dev(), m.ino()));
+        seen.insert(file_id(root, &m));
     }
     let mut stack = vec![(root.to_path_buf(), fs::metadata(root).map(|m| m.dev()).unwrap_or(0))];
     let mut batch = Vec::with_capacity(4096);
@@ -357,7 +426,7 @@ fn walk_worker(
             if e.is_dir && !e.is_link {
                 if let Ok(m) = fs::symlink_metadata(&p) {
                     let crossed = m.dev() != dir_dev;
-                    if (!crossed || !(is_virtual_fs(&p) || is_network_fs(&p))) && seen.insert((m.dev(), m.ino())) {
+                    if (!crossed || !(is_virtual_fs(&p) || is_network_fs(&p))) && seen.insert(file_id(&p, &m)) {
                         stack.push((p.clone(), m.dev()));
                     }
                 }
@@ -398,10 +467,28 @@ pub fn mounts() -> Vec<Mount> {
 
 /// Network filesystems listed with the disks: ones the user mounted on purpose. rclone is
 /// how Google Drive, OneDrive or S3 usually end up in a folder.
-const NETWORK_FS: [&str; 5] = ["fuse.sshfs", "fuse.rclone", "cifs", "nfs", "nfs4"];
+/// macOS names its own: smbfs, afpfs, webdav (Finder's Connect to Server) and macFUSE's.
+const NETWORK_FS: &[&str] = &["fuse.sshfs", "fuse.rclone", "cifs", "nfs", "nfs4", "smbfs", "afpfs", "webdav", "macfuse", "osxfuse"];
 
+/// Windows: each drive letter in use, a network one as `cifs` (its free space asks the
+/// server, which the sidebar's quick pass skips).
+#[cfg(windows)]
+pub fn mounts_in(_table: &Path) -> Vec<Mount> {
+    crate::compat::win::drive_roots()
+        .into_iter()
+        .map(|(letter, root)| Mount { device: format!("{letter}:"), path: root, fstype: if crate::compat::win::drive_is_remote(letter as u8) { "cifs" } else { "ntfs" }.into() })
+        .collect()
+}
+
+#[cfg(unix)]
 pub fn mounts_in(table: &Path) -> Vec<Mount> {
-    let Ok(s) = fs::read_to_string(table) else { return vec![] };
+    // macOS has no such file: its mount list, written the same way.
+    let s = if table == Path::new("/proc/self/mounts") {
+        crate::compat::mount_table()
+    } else {
+        let Ok(s) = fs::read_to_string(table) else { return vec![] };
+        s
+    };
     let mut out: Vec<Mount> = Vec::new();
     for line in s.lines() {
         let mut it = line.split_whitespace();
@@ -417,8 +504,12 @@ pub fn mounts_in(table: &Path) -> Vec<Mount> {
             && !mp.starts_with("/opt")
             && !mp.starts_with("/usr")
             && !mp.starts_with("/root")
+            // macOS: the system's own volumes (Data, VM, Preboot) and Xcode's simulators.
+            && !mp.starts_with("/System/")
+            && !mp.starts_with("/private/")
+            && !mp.starts_with("/Library/")
             && fs != "swap";
-        let removable = mp.starts_with("/run/media") || mp.starts_with("/media") || mp.starts_with("/mnt");
+        let removable = mp.starts_with("/run/media") || mp.starts_with("/media") || mp.starts_with("/mnt") || mp.starts_with("/Volumes/");
         if (wanted || removable || NETWORK_FS.contains(&fs))
             && !out.iter().any(|m| m.path == Path::new(&mp))
         {
@@ -434,6 +525,12 @@ fn unescape_mount(s: &str) -> String {
 }
 
 /// (total, free) bytes for the filesystem containing `p`.
+#[cfg(windows)]
+pub fn disk_space(p: &Path) -> Option<(u64, u64)> {
+    crate::compat::win::disk_space(p)
+}
+
+#[cfg(unix)]
 pub fn disk_space(p: &Path) -> Option<(u64, u64)> {
     let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).ok()?;
     let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
@@ -534,8 +631,8 @@ pub fn expand_path(input: &str) -> PathBuf {
 /// without waiting: a named pipe opened the usual way blocks until something writes to
 /// it, which would hang the worker for good.
 pub fn open_plain(p: &Path) -> Option<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(p).ok()?;
+    use crate::compat::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(crate::compat::sys::O_NONBLOCK).open(p).ok()?;
     f.metadata().ok()?.is_file().then_some(f)
 }
 
@@ -566,7 +663,7 @@ pub fn unique_dest(dir: &Path, name: &str) -> PathBuf {
 /// Cached per device.
 pub fn drive_kind(path: &Path) -> crate::config::DriveKind {
     use crate::config::DriveKind;
-    use std::os::unix::fs::MetadataExt;
+    use crate::compat::fs::MetadataExt;
     static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, DriveKind>>> = std::sync::OnceLock::new();
     let Ok(m) = fs::metadata(path) else { return DriveKind::Ssd };
     let dev = m.dev();
@@ -584,7 +681,7 @@ pub fn drive_kind(path: &Path) -> crate::config::DriveKind {
 fn classify_drive(path: &Path, dev: u64) -> crate::config::DriveKind {
     use crate::config::DriveKind;
     // The mount holding `path` (longest matching mount point) decides "network".
-    let mounts = fs::read_to_string("/proc/self/mounts").unwrap_or_default();
+    let mounts = crate::compat::mount_table();
     let canon = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let mut best: Option<(usize, String)> = None;
     for l in mounts.lines() {
@@ -595,11 +692,11 @@ fn classify_drive(path: &Path, dev: u64) -> crate::config::DriveKind {
             best = Some((mp.len(), ty.to_string()));
         }
     }
-    const NET: &[&str] = &["nfs", "nfs4", "cifs", "smb3", "smbfs", "fuse.sshfs", "sshfs", "fuse.rclone", "davfs", "fuse.davfs2", "9p", "afs", "ceph", "glusterfs", "fuse.gvfsd-fuse", "fuse.smbnetfs"];
+    const NET: &[&str] = &["nfs", "nfs4", "cifs", "smb3", "smbfs", "afpfs", "webdav", "fuse.sshfs", "sshfs", "fuse.rclone", "davfs", "fuse.davfs2", "9p", "afs", "ceph", "glusterfs", "fuse.gvfsd-fuse", "fuse.smbnetfs"];
     if best.map(|(_, t)| NET.contains(&t.as_str())).unwrap_or(false) {
         return DriveKind::Network;
     }
-    let base = PathBuf::from(format!("/sys/dev/block/{}:{}", libc::major(dev), libc::minor(dev)));
+    let base = PathBuf::from(format!("/sys/dev/block/{}:{}", crate::compat::sys::major(dev), crate::compat::sys::minor(dev)));
     if let Ok(real) = fs::canonicalize(&base) {
         for p in [real.join("queue/rotational"), real.parent().map(|p| p.join("queue/rotational")).unwrap_or_default()] {
             if let Ok(s) = fs::read_to_string(&p) {
@@ -645,12 +742,21 @@ pub fn drive_kind_cached(path: &Path, ctx: &egui::Context) -> crate::config::Dri
 /// Rename `from` to `to` only if nothing is at `to`: the kernel checks and renames in one
 /// step, so another program can't put a file there in between and have it replaced.
 /// File systems without that (some FUSE and network ones) get the check, then the rename.
+#[cfg(windows)]
 pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
+    crate::compat::win::rename_new(from, to)
+}
+
+#[cfg(unix)]
+pub fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+    use crate::compat::ffi::OsStrExt;
     let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_bytes()).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput));
     let (f, t) = (c(from)?, c(to)?);
     // The system call, not glibc's wrapper, which older systems lack.
+    #[cfg(target_os = "linux")]
     let r = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, f.as_ptr(), libc::AT_FDCWD, t.as_ptr(), libc::RENAME_NOREPLACE) };
+    #[cfg(target_os = "macos")]
+    let r = unsafe { libc::renamex_np(f.as_ptr(), t.as_ptr(), libc::RENAME_EXCL) };
     if r == 0 {
         return Ok(());
     }

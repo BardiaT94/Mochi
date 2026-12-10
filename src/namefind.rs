@@ -133,7 +133,7 @@ fn find_ci(hay: &str, needle: &str) -> Option<usize> {
 /// Every name under `root`, outside hidden and build folders and other drives, handed
 /// over a folder at a time so a search can start before the walk ends.
 fn walk(root: &Path, found: &Mutex<Found>, stop: &AtomicBool, ctx: &egui::Context) {
-    use std::os::unix::fs::MetadataExt;
+    use crate::compat::fs::MetadataExt;
     let Ok(dev) = std::fs::metadata(root).map(|m| m.dev()) else { return };
     let mut todo = vec![root.to_path_buf()];
     let mut shown = std::time::Instant::now();

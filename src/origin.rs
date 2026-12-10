@@ -35,9 +35,17 @@ impl Origin {
     }
 }
 
+/// Windows: browsers record the source in the Zone.Identifier stream instead (read in a
+/// later stage).
+#[cfg(windows)]
+fn attr(_c: &std::ffi::CStr, _name: &[u8]) -> Option<String> {
+    None
+}
+
+#[cfg(unix)]
 fn attr(c: &std::ffi::CStr, name: &[u8]) -> Option<String> {
     let mut buf = vec![0u8; 4096];
-    let n = unsafe { libc::getxattr(c.as_ptr(), name.as_ptr().cast(), buf.as_mut_ptr().cast(), buf.len()) };
+    let n = unsafe { crate::compat::xattr::getxattr(c.as_ptr(), name.as_ptr().cast(), buf.as_mut_ptr().cast(), buf.len()) };
     if n <= 0 {
         return None;
     }
@@ -48,7 +56,7 @@ fn attr(c: &std::ffi::CStr, name: &[u8]) -> Option<String> {
 
 /// What the browser wrote on `p`, if anything.
 pub fn read(p: &Path) -> Option<Origin> {
-    use std::os::unix::ffi::OsStrExt;
+    use crate::compat::ffi::OsStrExt;
     let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
     let (url, page) = (attr(&c, URL), attr(&c, PAGE));
     (url.is_some() || page.is_some()).then(|| Origin::new(url, page))

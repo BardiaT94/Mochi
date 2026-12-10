@@ -20,6 +20,7 @@ use crate::signals::OrDie as _;
 
 pub struct Options {
     pub title: &'static str,
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub app_id: &'static str,
     pub size: [f32; 2],
     pub min_size: [f32; 2],
@@ -71,7 +72,7 @@ struct Runner {
     shown: bool,
     mods: winit::keyboard::ModifiersState,
     /// The single-instance socket this window answers on (removed on exit).
-    listener: Option<(std::os::unix::net::UnixListener, PathBuf)>,
+    listener: Option<(crate::single::Listener, PathBuf)>,
     sock: Option<PathBuf>,
     #[cfg(feature = "testkit")]
     tk: Option<crate::testkit::Driver>,
@@ -105,7 +106,7 @@ fn copy_frame(gl: &egui_glow::glow::Context, painter: &mut egui_glow::Painter, s
     }
 }
 
-pub fn run(opts: Options, paths: Vec<PathBuf>, listener: Option<(std::os::unix::net::UnixListener, PathBuf)>) {
+pub fn run(opts: Options, paths: Vec<PathBuf>, listener: Option<(crate::single::Listener, PathBuf)>) {
     let event_loop = EventLoop::<UserEvent>::with_user_event().build().or_die("No display connection (is a Wayland or X11 session running?)");
     let proxy = event_loop.create_proxy();
     let q = proxy.clone();
@@ -141,17 +142,29 @@ fn create_gl(el: &ActiveEventLoop, o: &Options) -> Gl {
         .with_title(o.title)
         .with_inner_size(winit::dpi::LogicalSize::new(o.size[0], o.size[1]))
         .with_min_inner_size(winit::dpi::LogicalSize::new(o.min_size[0], o.min_size[1]))
-        .with_decorations(false)
-        .with_visible(false)
+        // macOS keeps its own frame for the traffic-light buttons, resizing and the
+        // shadow; the title bar is see-through, and Mochi's own drawn under it.
+        .with_decorations(cfg!(target_os = "macos"))
+        // Hidden until the first frame is drawn. Windows sends no paint to a hidden window,
+        // so there it shows at once; macOS too, to be safe.
+        .with_visible(!cfg!(target_os = "linux"))
         .with_window_icon(winit::window::Icon::from_rgba(o.icon.0.clone(), o.icon.1, o.icon.2).ok());
+    #[cfg(target_os = "linux")]
     {
         attrs = winit::platform::wayland::WindowAttributesExtWayland::with_name(attrs, o.app_id, o.app_id);
     }
+    #[cfg(target_os = "macos")]
+    {
+        use winit::platform::macos::WindowAttributesExtMacOS as _;
+        attrs = attrs.with_titlebar_transparent(true).with_title_hidden(true).with_fullsize_content_view(true);
+    }
+    #[cfg(target_os = "linux")]
     {
         attrs = winit::platform::x11::WindowAttributesExtX11::with_name(attrs, o.app_id, o.app_id);
     }
     // The token of the click that started this window (a browser's "Show in folder"),
     // so the compositor brings it forward; programs started from the window don't get it.
+    #[cfg(target_os = "linux")]
     {
         use winit::platform::startup_notify::{EventLoopExtStartupNotify as _, WindowAttributesExtStartupNotify as _};
         if let Some(t) = el.read_token_from_env() {
@@ -234,6 +247,7 @@ impl Runner {
         let mut out = self.ctx.run_pass(input, |ctx| app.frame(ctx));
         for (_, vo) in out.viewport_output {
             // Asked forward by another app: with its token, and the compositor's own way.
+            #[cfg(target_os = "linux")]
             if vo.commands.iter().any(|c| matches!(c, egui::ViewportCommand::Focus)) {
                 crate::raise::raise(window, crate::single::take_token());
             }
@@ -326,6 +340,17 @@ impl Runner {
 }
 
 impl ApplicationHandler<UserEvent> for Runner {
+    /// macOS: Quit in the app menu (Cmd+Q) ends the program without a close request; the
+    /// session is saved here as a closing window saves it.
+    fn exiting(&mut self, _el: &ActiveEventLoop) {
+        if let Some(mut app) = self.app.take() {
+            app.on_exit();
+        }
+        if let Some(s) = self.sock.take() {
+            let _ = std::fs::remove_file(s);
+        }
+    }
+
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.gl.is_some() {
             return;
@@ -417,7 +442,9 @@ impl ApplicationHandler<UserEvent> for Runner {
                 // Hand the system clipboard to egui right before it handles a paste.
                 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
                 let v = matches!(k.physical_key, PhysicalKey::Code(KeyCode::KeyV)) || matches!(&k.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("v"));
-                let paste = (self.mods.control_key() && v) || matches!(k.logical_key, Key::Named(NamedKey::Paste));
+                // The main modifier: Ctrl, or Cmd on macOS.
+                let main = if cfg!(target_os = "macos") { self.mods.super_key() } else { self.mods.control_key() };
+                let paste = (main && v) || matches!(k.logical_key, Key::Named(NamedKey::Paste));
                 if paste {
                     let text = crate::clipboard::get_text().filter(|t| !t.is_empty());
                     // Mochi: with no text to paste (a picture copied), egui drops the key; the

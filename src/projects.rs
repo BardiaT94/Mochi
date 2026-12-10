@@ -37,7 +37,7 @@ pub struct Project {
 /// tree or submodule). Not looked in: hidden folders, build output and installed
 /// packages, links, other file systems, and a repository's own folders.
 pub fn find(home: &Path, stop: &AtomicBool) -> Vec<PathBuf> {
-    use std::os::unix::fs::MetadataExt;
+    use crate::compat::fs::MetadataExt;
     let mut out = vec![];
     let Ok(dev) = std::fs::metadata(home).map(|m| m.dev()) else { return out };
     let mut stack = vec![(home.to_path_buf(), 0usize)];
@@ -136,7 +136,7 @@ pub(crate) fn cache_path() -> PathBuf {
 
 /// The roots found last time, one per line.
 pub fn load_cache(path: &Path) -> Vec<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
+    use crate::compat::ffi::OsStrExt;
     std::fs::read(path).map(|b| b.split(|&c| c == b'\n').filter(|l| !l.is_empty()).map(|l| PathBuf::from(std::ffi::OsStr::from_bytes(l))).collect()).unwrap_or_default()
 }
 

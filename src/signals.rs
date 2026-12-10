@@ -3,16 +3,23 @@
 //! second signal arrives, the process exits anyway. Fatal signals (crashes, aborts) append a
 //! line to `crash.log` in the state dir before the default action (core dump) runs.
 
+#[cfg(unix)]
 use std::ffi::CString;
 use std::io::Write as _;
+#[cfg(unix)]
 use std::sync::OnceLock;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 
+#[cfg(unix)]
 static WAKE_FD: AtomicI32 = AtomicI32::new(-1);
+#[cfg(unix)]
 static QUITS: AtomicU32 = AtomicU32::new(0);
+#[cfg(unix)]
 static LOG_PATH: OnceLock<CString> = OnceLock::new();
 
 /// Grace period between a quit signal and a forced exit.
+#[cfg(unix)]
 const GRACE_MS: i32 = 3000;
 
 fn log_path() -> std::path::PathBuf {
@@ -30,6 +37,7 @@ pub fn log(msg: &str) {
     eprintln!("maia: {msg}");
 }
 
+#[cfg(unix)]
 extern "C" fn on_quit(sig: libc::c_int) {
     if QUITS.fetch_add(1, Ordering::Relaxed) >= 1 {
         unsafe { libc::_exit(128 + sig) };
@@ -40,6 +48,7 @@ extern "C" fn on_quit(sig: libc::c_int) {
     }
 }
 
+#[cfg(unix)]
 /// Async-signal-safe: only open/write/close, digits formatted by hand.
 extern "C" fn on_fatal(sig: libc::c_int) {
     if let Some(path) = LOG_PATH.get() {
@@ -82,6 +91,7 @@ extern "C" fn on_fatal(sig: libc::c_int) {
     unsafe { libc::raise(sig) };
 }
 
+#[cfg(unix)]
 /// Install the handlers. `quit` is called (from a helper thread) on the first quit signal.
 pub fn install(quit: impl Fn() + Send + 'static) {
     if let Ok(c) = CString::new(log_path().into_os_string().into_encoded_bytes()) {
@@ -90,7 +100,7 @@ pub fn install(quit: impl Fn() + Send + 'static) {
     let _ = std::fs::create_dir_all(crate::config::state_dir());
     unsafe {
         let mut fds = [0; 2];
-        if libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) == 0 {
+        if crate::compat::lx::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) == 0 {
             WAKE_FD.store(fds[1], Ordering::Relaxed);
             let rd = fds[0];
             std::thread::spawn(move || {
@@ -111,7 +121,7 @@ pub fn install(quit: impl Fn() + Send + 'static) {
                 libc::poll(&mut pfd, 1, GRACE_MS);
                 libc::_exit(128 + b[0] as i32);
             });
-            for sig in [libc::SIGTERM, libc::SIGHUP, libc::SIGINT] {
+            for sig in [crate::compat::sys::SIGTERM, crate::compat::sys::SIGHUP, libc::SIGINT] {
                 let mut sa: libc::sigaction = std::mem::zeroed();
                 sa.sa_sigaction = on_quit as extern "C" fn(libc::c_int) as usize;
                 sa.sa_flags = libc::SA_RESTART;
@@ -129,12 +139,26 @@ pub fn install(quit: impl Fn() + Send + 'static) {
     }
 }
 
+/// Windows has no Unix signals; closing the window or logging off goes through winit.
+#[cfg(windows)]
+pub fn install(_quit: impl Fn() + Send + 'static) {}
+
 /// Unrecoverable startup failure (no display, no OpenGL…): say why in the crash log, on
 /// stderr and as a desktop notification (launchers swallow stderr), then exit.
 pub fn fatal(what: &str, why: &dyn std::fmt::Display) -> ! {
     let why = why.to_string();
     log(&format!("{what}: {why}"));
     let body = if why.is_empty() { what.to_string() } else { format!("{what}: {why}") };
+    // Windows: no usable OpenGL (a VM, Remote Desktop, no GPU driver): start again on
+    // the software renderer shipped beside the app, else say why in a message box.
+    #[cfg(windows)]
+    {
+        const GL: [&str; 5] = ["No usable OpenGL", "Could not create a GL", "Could not make the GL", "Could not create the painter", "Could not create the window"];
+        if GL.iter().any(|g| what.starts_with(g)) {
+            crate::compat::win::relaunch_software_gl();
+        }
+        crate::compat::win::message_box("Mochi couldn't start", &body);
+    }
     if let Ok(mut c) = std::process::Command::new("notify-send").args(["-a", "Mochi", "-u", "critical", "Mochi couldn't start", &body]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn() {
         let _ = c.wait();
     }

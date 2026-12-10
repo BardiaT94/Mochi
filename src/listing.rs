@@ -659,7 +659,7 @@ pub fn listing(ui: &mut Ui, rect: Rect, panel: &mut Panel, env: &mut Env) {
         if over && ui.input(|i| i.pointer.any_released()) && !tab::is_computer(&t.path) {
             if paths.iter().any(|p| p.parent() != Some(t.path.as_path())) {
                 let m = ui.input(|i| i.modifiers);
-                env.actions.push(Action::Drop { paths: paths.clone(), dest: t.path.clone(), copy: m.ctrl && !m.shift, link: m.ctrl && m.shift });
+                env.actions.push(Action::Drop { paths: paths.clone(), dest: t.path.clone(), copy: crate::mochi::drop_copies(&m), link: crate::mochi::drop_links(&m) });
             }
             *env.drag = None;
         }
@@ -787,16 +787,16 @@ pub(crate) fn handle_item(ui: &Ui, resp: &Response, idx: u32, t: &mut Tab, env: 
         env.actions.push(Action::CommitRename(env.panel_id));
     }
     if env.cfg.act_on_press {
-        if pressed && (mods.ctrl || mods.shift || !t.selected.contains(&idx)) {
+        if pressed && (mods.command || mods.shift || !t.selected.contains(&idx)) {
             select(t);
         }
-        if resp.clicked() && !mods.ctrl && !mods.shift && t.selected.len() > 1 && t.selected.contains(&idx) {
+        if resp.clicked() && !mods.command && !mods.shift && t.selected.len() > 1 && t.selected.contains(&idx) {
             t.select_only(idx);
         }
     } else if resp.clicked() {
         select(t);
     }
-    if resp.clicked() && env.cfg.single_click && !mods.ctrl && !mods.shift && (is_dir || !env.cfg.single_click_folders_only) {
+    if resp.clicked() && env.cfg.single_click && !mods.command && !mods.shift && (is_dir || !env.cfg.single_click_folders_only) {
         env.actions.push(Action::Activate { panel: env.panel_id, idx, mods });
     }
     // egui takes any two quick clicks for a double-click; here both must land on this item.
@@ -896,7 +896,7 @@ pub(crate) fn drop_target(ui: &Ui, rect: Rect, e: &Entry, env: &mut Env) -> bool
     if ui.input(|i| i.pointer.any_released()) {
         let m = ui.input(|i| i.modifiers);
         if e.is_dir {
-            env.actions.push(Action::Drop { paths: paths.clone(), dest: e.path.clone(), copy: m.ctrl && !m.shift, link: m.ctrl && m.shift });
+            env.actions.push(Action::Drop { paths: paths.clone(), dest: e.path.clone(), copy: crate::mochi::drop_copies(&m), link: crate::mochi::drop_links(&m) });
         } else {
             env.actions.push(Action::RunWith { exe: e.path.clone(), args: paths.clone() });
         }
@@ -1120,7 +1120,7 @@ fn rubber_band(ui: &mut Ui, bg: &Response, origin: Pos2, viewport_screen: Rect, 
     let mods = ui.input(|i| i.modifiers);
     if bg.drag_started_by(egui::PointerButton::Primary) {
         if let Some(pp) = bg.interact_pointer_pos() {
-            let base = if mods.ctrl || mods.shift { t.selected.clone() } else { HashSet::new() };
+            let base = if mods.command || mods.shift { t.selected.clone() } else { HashSet::new() };
             t.rubber = Some(Rubber { start: (pp - origin).to_pos2(), base, fade: None, last_rect: Rect::NOTHING });
         }
     }
@@ -1175,7 +1175,7 @@ pub(crate) fn background_clicks(ui: &Ui, bg: &Response, t: &mut Tab, env: &mut E
         if t.rename.is_some() {
             env.actions.push(Action::CommitRename(env.panel_id));
         }
-        if !mods.ctrl && !mods.shift {
+        if !mods.command && !mods.shift {
             t.selected.clear();
         }
     }
@@ -2240,7 +2240,7 @@ fn side_column(ui: &mut Ui, cr: Rect, col: &mut Tab, child: Option<u32>, env: &m
             if resp.clicked() {
                 LAST.store(Id::new(&e.path).value(), std::sync::atomic::Ordering::Relaxed);
                 // Open-on-single-click goes into a folder at once.
-                let into = env.cfg.single_click && e.is_dir && !ui.input(|i| i.modifiers.ctrl || i.modifiers.shift);
+                let into = env.cfg.single_click && e.is_dir && !ui.input(|i| i.modifiers.command || i.modifiers.shift);
                 go = Some(if into { (None, None) } else { (Some(e.path.clone()), None) });
                 if into {
                     let p = e.path.clone();
@@ -2276,7 +2276,7 @@ fn side_column(ui: &mut Ui, cr: Rect, col: &mut Tab, child: Option<u32>, env: &m
         if over && ui.input(|i| i.pointer.any_released()) {
             if paths.iter().any(|p| p.parent() != Some(dir.as_path()) && *p != dir) {
                 let m = ui.input(|i| i.modifiers);
-                env.actions.push(Action::Drop { paths: paths.clone(), dest: dir.clone(), copy: m.ctrl && !m.shift, link: m.ctrl && m.shift });
+                env.actions.push(Action::Drop { paths: paths.clone(), dest: dir.clone(), copy: crate::mochi::drop_copies(&m), link: crate::mochi::drop_links(&m) });
             }
             *env.drag = None;
         }

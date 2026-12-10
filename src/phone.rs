@@ -77,6 +77,13 @@ pub fn lan_address() -> Option<Ipv4Addr> {
         return Some(ip);
     }
     let mut found: Vec<(String, Ipv4Addr)> = vec![];
+    // Windows: the address the system would send from to reach the local network (no
+    // packet is sent; connecting a UDP socket only picks the route).
+    #[cfg(windows)]
+    if let Some(std::net::IpAddr::V4(ip)) = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| s.connect("192.168.0.1:9").map(|_| s)).and_then(|s| s.local_addr()).ok().map(|a| a.ip()) {
+        found.push(("lan".into(), ip));
+    }
+    #[cfg(unix)]
     unsafe {
         let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
         if libc::getifaddrs(&mut ifap) != 0 {
@@ -191,7 +198,10 @@ fn exits_with(t: &crate::drives::Tools, args: &[&str]) -> Option<i32> {
 /// 128 random bits, written in letters and digits a phone's camera reads back well.
 fn token() -> Option<String> {
     let mut b = [0u8; 16];
-    let n = unsafe { libc::getrandom(b.as_mut_ptr().cast(), b.len(), 0) };
+    #[cfg(unix)]
+    let n = unsafe { crate::compat::lx::getrandom(b.as_mut_ptr().cast(), b.len(), 0) };
+    #[cfg(windows)]
+    let n = if crate::compat::win::random(&mut b) { 16 } else { 0 };
     if n != 16 {
         return None;
     }
@@ -442,7 +452,7 @@ impl Drop for CleanList {
 impl CleanList {
     /// None when a picture couldn't be cleaned, or sharing stopped.
     fn make(folder: &std::path::Path, name: &str, tools: Option<&crate::drives::Tools>, stop: &AtomicBool) -> Option<CleanList> {
-        use std::os::unix::fs::DirBuilderExt;
+        use crate::compat::fs::DirBuilderExt;
         static N: AtomicUsize = AtomicUsize::new(0);
         // On disk rather than in the runtime folder: a folder of photos can be gigabytes.
         // Tests run outside the sandbox too: never the real cache.
@@ -458,8 +468,8 @@ impl CleanList {
     }
 
     fn add(&self, path: &std::path::Path, key: &str, tools: Option<&crate::drives::Tools>, stop: &AtomicBool, spec: &mut Vec<u8>, n: &mut usize) -> Option<()> {
-        use std::os::unix::ffi::OsStrExt;
-        use std::os::unix::fs::MetadataExt;
+        use crate::compat::ffi::OsStrExt;
+        use crate::compat::fs::MetadataExt;
         if stop.load(Relaxed) {
             return None;
         }

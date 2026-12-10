@@ -26,6 +26,8 @@ pub enum Way {
     Sway,
     Swww,
     Hyprpaper,
+    /// macOS: System Events, for every desktop (asks once to control it).
+    Mac,
 }
 
 /// What the session says it is, and what runs in it.
@@ -84,6 +86,9 @@ pub fn look_around(desktop: String) -> Desk {
 
 /// How to set the wallpaper here, given which programs `has` finds.
 pub fn pick(d: &Desk, has: impl Fn(&str) -> bool) -> Option<Way> {
+    if cfg!(target_os = "macos") {
+        return has("osascript").then_some(Way::Mac);
+    }
     let runs = |n: &str| d.running.iter().any(|r| r == n);
     let on = |n: &str| d.desktop.split(':').any(|x| x.trim().eq_ignore_ascii_case(n));
     // A shell that draws its own wallpaper wins over the compositor it runs on.
@@ -165,6 +170,10 @@ pub fn steps(way: Way, path: &Path, d: &Desk, xfce: &str) -> Vec<Step> {
             let p = path.to_string_lossy();
             // Newer hyprpaper loads on its own and refuses `preload`.
             vec![step(&[&"hyprctl", &"hyprpaper", &"preload", &p.as_ref()], false), step(&[&"hyprctl", &"hyprpaper", &"wallpaper", &format!(",{p}")], true)]
+        }
+        Way::Mac => {
+            let p = path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+            vec![step(&[&"osascript", &"-e", &format!("tell application \"System Events\" to tell every desktop to set picture to POSIX file \"{p}\"")], true)]
         }
     }
 }

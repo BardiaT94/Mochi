@@ -183,7 +183,7 @@ pub fn embed_values(inputs: Vec<serde_json::Value>) -> Result<Vec<Vec<f32>>, Str
     embed_inputs(inputs)
 }
 
-fn base64(b: &[u8]) -> String {
+pub fn base64(b: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
     for c in b.chunks(3) {

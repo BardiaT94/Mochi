@@ -6,7 +6,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
+use crate::compat::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 

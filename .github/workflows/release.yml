@@ -1,121 +1,168 @@
-# A version tag (v0.2.1) builds Maia for x86_64 and ARM64 Linux on Ubuntu 22.04, so
-# the downloads run on glibc 2.35 and newer, and publishes them as that tag's release:
-# the program alone (what Update fetches), a tarball, a .deb, an .rpm and an AppImage
-# for each, their checksums, and the crates' licence notices. Each package is installed
-# or run once before it is published. The tag's message is the release text. The
-# nightly is pinned: build-dist.sh's size flags are nightly-only.
-name: Release
+# The Windows and macOS files of a release, built here rather than on a personal PC
+# (SignPath signs only builds made by this workflow). `overlay/mochi.sh release X.Y.Z`
+# pushes the tag vX.Y.Z and makes the release with the Linux program; this run builds
+# mochi.exe, signs it, packs MochiSetup.exe and mochi-windows.zip, signs the installer, and
+# builds the Universal Mochi.app (tools/mac-app.sh: Mochi.dmg and Mochi-macos.zip), and
+# adds them to that release. Started by hand, it only builds and keeps the files as the
+# run's artifacts.
+#
+# Signing runs once SignPath has accepted the project: the repository variable
+# SIGNPATH_ORGANIZATION_ID and the secret SIGNPATH_API_TOKEN switch it on. Without them
+# the files are released unsigned, as before.
+name: Windows release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
+  actions: read
+
+env:
+  MESA: "26.2.6"
+  SIGNING: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
 
 jobs:
-  build:
-    strategy:
-      matrix:
-        include:
-          - runner: ubuntu-22.04
-            arch: x86_64
-          - runner: ubuntu-22.04-arm
-            arch: aarch64
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Tag and Cargo.toml agree
-        run: |
-          want="${GITHUB_REF_NAME#v}"
-          have=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          [ "$want" = "$have" ] || { echo "tag $GITHUB_REF_NAME, Cargo.toml $have"; exit 1; }
-
-      - name: Toolchain
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends lld
-          rustup toolchain install nightly-2026-10-13 --profile minimal --component rust-src
-
-      - name: Build
-        env:
-          MAIA_TARGET: ${{ matrix.arch }}-unknown-linux-gnu
-          MAIA_NO_RELR: "1"
-          MAIA_TOOLCHAIN: nightly-2026-10-13
-          XDG_BIN_HOME: ${{ runner.temp }}/noinstall
-        run: ./build-dist.sh
-
-      - name: Check the build
-        run: |
-          ./dist/maia --version | grep -qx "maia ${GITHUB_REF_NAME#v}"
-          if objdump -T dist/maia | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1 | grep -qvE '^GLIBC_2\.([0-9]|[12][0-9]|3[0-5])$'; then
-            echo "needs a newer glibc than 2.35"; exit 1
-          fi
-
-      - name: Packaging tools
-        run: |
-          sudo apt-get install -y --no-install-recommends rpm desktop-file-utils
-          # appimagetool 1.9.0, checked against the copy it was tried with.
-          case "${{ matrix.arch }}" in
-            x86_64) sum=46fdd785094c7f6e545b61afcfb0f3d98d8eab243f644b4b17698c01d06083d1 ;;
-            aarch64) sum=04f45ea45b5aa07bb2b071aed9dbf7a5185d3953b11b47358c1311f11ea94a96 ;;
-          esac
-          curl -fsSL -o "$RUNNER_TEMP/appimagetool" "https://github.com/AppImage/appimagetool/releases/download/1.9.0/appimagetool-${{ matrix.arch }}.AppImage"
-          echo "$sum  $RUNNER_TEMP/appimagetool" | sha256sum -c -
-          chmod +x "$RUNNER_TEMP/appimagetool"
-
-      - name: Package
-        env:
-          APPIMAGETOOL: ${{ runner.temp }}/appimagetool
-        run: |
-          mkdir out
-          cp dist/maia "out/maia-linux-${{ matrix.arch }}"
-          (cd out && sha256sum "maia-linux-${{ matrix.arch }}" > "maia-linux-${{ matrix.arch }}.sha256")
-          tools/package.sh "${GITHUB_REF_NAME#v}" "${{ matrix.arch }}" out
-          ls -l out
-
-      - name: Check the packages
-        run: |
-          v="${GITHUB_REF_NAME#v}"
-          # Every format was made.
-          ls out/*.tar.gz out/*.deb out/*.rpm out/*.AppImage
-          # The .deb installs with its dependencies and runs.
-          sudo apt-get install -y ./out/maia_*.deb
-          maia --version | grep -qx "maia $v"
-          sudo apt-get remove -y maia
-          # The .rpm says what it is and holds what it should.
-          rpm -qip out/maia-*.rpm
-          rpm -qlp out/maia-*.rpm | grep -qx /usr/bin/maia
-          # The AppImage starts (unpacked: the runner has no FUSE).
-          APPIMAGE_EXTRACT_AND_RUN=1 ./out/Maia-*.AppImage --version | grep -qx "maia $v"
-          # The tarball installs where it's told.
-          mkdir t && tar -C t -xzf out/maia-*.tar.gz
-          PREFIX="$PWD/t/prefix" sh t/maia-*/install.sh
-          t/prefix/bin/maia --version | grep -qx "maia $v"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: maia-${{ matrix.arch }}
-          path: out/*
-
   release:
-    needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
         with:
-          path: out
-          merge-multiple: true
+          fetch-depth: 0
+      - name: Tools
+        run: |
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 nsis p7zip-full
+          rustup target add x86_64-pc-windows-gnu
+          curl -sfLo mesa.7z "https://github.com/pal1000/mesa-dist-win/releases/download/$MESA/mesa3d-$MESA-release-mingw.7z"
+      - name: Version
+        run: |
+          v=$(cat MOCHI_VERSION)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
+            echo "tag $GITHUB_REF_NAME but MOCHI_VERSION says $v"; exit 1
+          fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
 
-      - name: Publish
+      # The program, built once; the installer is made after it is signed.
+      - name: Build
+        run: |
+          cargo build --locked --release --target x86_64-pc-windows-gnu
+          mkdir -p unsigned
+          cp target/x86_64-pc-windows-gnu/release/maia.exe unsigned/mochi.exe
+      - name: Upload the program for signing
+        id: exe
+        if: env.SIGNING == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mochi-exe-unsigned
+          path: unsigned/mochi.exe
+      - name: Sign the program
+        if: env.SIGNING == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: MochiWin
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: exe
+          github-artifact-id: ${{ steps.exe.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+      - name: Pack
+        run: |
+          exe=unsigned/mochi.exe
+          if [ -f signed/mochi.exe ]; then exe=signed/mochi.exe; fi
+          rm -rf dist-win && mkdir -p dist-win/software-gl
+          cp "$exe" dist-win/mochi.exe
+          cp "$exe" dist-win/software-gl/mochi.exe
+          cp assets/fonts/OFL.txt dist-win/FONTS-LICENSE.txt
+          7z x -otmp-mesa mesa.7z x64/opengl32.dll x64/libgallium_wgl.dll > /dev/null
+          cp tmp-mesa/x64/opengl32.dll tmp-mesa/x64/libgallium_wgl.dll dist-win/software-gl/
+          cp tools/MESA-LICENSE.txt dist-win/software-gl/
+          makensis -V2 -DVERSION="$VERSION" packaging/windows/mochi.nsi
+          mkdir -p out
+          mv MochiSetup.exe out/
+      - name: Upload the installer for signing
+        id: setup
+        if: env.SIGNING == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mochi-setup-unsigned
+          path: out/MochiSetup.exe
+      - name: Sign the installer
+        if: env.SIGNING == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: MochiWin
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.setup.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-setup
+      - name: Files
+        run: |
+          if [ -f signed-setup/MochiSetup.exe ]; then cp signed-setup/MochiSetup.exe out/MochiSetup.exe; fi
+          cd out
+          sha256sum MochiSetup.exe > MochiSetup.exe.sha256
+          cp -r ../dist-win Mochi
+          7z a -tzip -bd -bso0 mochi-windows.zip Mochi
+          rm -rf Mochi
+          ls -l
+      - name: Keep the files (test build)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mochi-windows-${{ env.VERSION }}
+          path: out/
+      - name: Add to the release
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # checkout leaves the tag lightweight, which would give the commit's message.
-          git fetch --force origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
-          cp assets/THIRD-PARTY-NOTICES.txt out/
-          (cd out && sha256sum maia-* Maia-* | grep -v '\.sha256$' > SHA256SUMS && cat SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "Maia ${GITHUB_REF_NAME#v}" --notes-from-tag out/*
+          # mochi.sh makes the release right after it pushes the tag; give it time.
+          for i in $(seq 60); do
+            gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 && break
+            sleep 20
+          done
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Mochi $VERSION" --notes "$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")"
+          gh release upload "$GITHUB_REF_NAME" --clobber out/MochiSetup.exe out/MochiSetup.exe.sha256 out/mochi-windows.zip
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        run: |
+          v=$(cat MOCHI_VERSION)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$v" ]; then
+            echo "tag $GITHUB_REF_NAME but MOCHI_VERSION says $v"; exit 1
+          fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+      - name: Build Mochi.app, Mochi.dmg and Mochi-macos.zip
+        run: sh tools/mac-app.sh out-mac
+      - name: Keep the files (test build)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mochi-macos-${{ env.VERSION }}
+          path: |
+            out-mac/Mochi.dmg
+            out-mac/Mochi.dmg.sha256
+            out-mac/Mochi-macos.zip
+            out-mac/Mochi-macos.zip.sha256
+      - name: Add to the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 60); do
+            gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 && break
+            sleep 20
+          done
+          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Mochi $VERSION" --notes "$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")"
+          gh release upload "$GITHUB_REF_NAME" --clobber out-mac/Mochi.dmg out-mac/Mochi.dmg.sha256 out-mac/Mochi-macos.zip out-mac/Mochi-macos.zip.sha256

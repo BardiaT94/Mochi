@@ -12,9 +12,15 @@ pub fn is_font(ext: &str) -> bool {
     matches!(ext, "ttf" | "otf" | "ttc" | "otc" | "woff" | "woff2")
 }
 
-/// Fonts fontconfig takes as they are, so Install is offered for them.
+/// Fonts fontconfig takes as they are, so Install is offered for them. Windows: a WOFF
+/// too, installed as the TTF or OTF inside it.
 pub fn installable(ext: &str) -> bool {
-    matches!(ext, "ttf" | "otf" | "ttc" | "otc")
+    matches!(ext, "ttf" | "otf" | "ttc" | "otc") || (cfg!(windows) && ext == "woff")
+}
+
+/// Every one of `paths` a font file Install takes.
+pub fn all_installable(paths: &[PathBuf]) -> bool {
+    !paths.is_empty() && paths.iter().all(|p| p.is_file() && installable(&p.extension().unwrap_or_default().to_string_lossy().to_lowercase()))
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -229,6 +235,12 @@ pub struct Preview {
 
 /// The user's fonts folder, where Install puts a font.
 pub fn fonts_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return crate::winfonts::user_dir();
+    // macOS: ~/Library/Fonts, which every app reads at once.
+    #[cfg(target_os = "macos")]
+    return dirs::home_dir().map(|h| h.join("Library/Fonts"));
+    #[cfg(target_os = "linux")]
     dirs::data_dir().map(|d| d.join("fonts"))
 }
 
@@ -254,6 +266,8 @@ pub fn read(path: &Path, ppp: f32, fonts: Option<&Path>) -> Result<Preview, Stri
         .collect();
     let name = path.file_name().unwrap_or_default();
     let installed = fonts.is_some_and(|f| std::fs::metadata(f.join(name)).is_ok_and(|x| x.len() == m.len()) || path.starts_with(f));
+    #[cfg(windows)]
+    let installed = installed || crate::winfonts::is_installed(path, &raw, &d);
     Ok(Preview { info, lines, installed })
 }
 
@@ -284,6 +298,17 @@ pub fn install(path: &Path, fonts: &Path, tools: Option<&crate::drives::Tools>) 
 
 /// Install from the font preview: copied on the errands thread, Undo taking the copy away.
 pub fn start_install(app: &mut crate::app::App, path: PathBuf, family: String) {
+    #[cfg(windows)]
+    {
+        let ctx = app.ctx.clone();
+        app.errands.run(&ctx, move || match crate::winfonts::install(&path) {
+            Ok(Some(_)) => crate::errands::Done { toast: format!("Installed {family}"), changed: vec![path], ..Default::default() },
+            Ok(None) => crate::errands::Done { toast: format!("{family} is installed already"), changed: vec![path], ..Default::default() },
+            Err(e) => crate::errands::Done::say(format!("Couldn't install {family}: {e}")),
+        });
+        return;
+    }
+    #[cfg_attr(windows, allow(unreachable_code))]
     let Some(fonts) = fonts_dir() else {
         app.toast("There is no fonts folder to install into");
         return;
@@ -299,5 +324,45 @@ pub fn start_install(app: &mut crate::app::App, path: PathBuf, family: String) {
         },
         Ok(None) => crate::errands::Done { toast: format!("{family} is installed already"), changed: vec![path], ..Default::default() },
         Err(e) => crate::errands::Done::say(format!("Couldn't install {family}: {e}")),
+    });
+}
+
+/// Install several fonts at once (the menu's Install Fonts, fonts pasted or dropped into
+/// a fonts folder): one errand, one message for all of them.
+pub fn start_install_many(app: &mut crate::app::App, paths: Vec<PathBuf>) {
+    let fonts = fonts_dir();
+    let tools = crate::drives::Tools::current();
+    let ctx = app.ctx.clone();
+    app.errands.run(&ctx, move || {
+        let (mut done, mut had, mut failed) = (vec![], 0, vec![]);
+        for p in &paths {
+            #[cfg(windows)]
+            let r = crate::winfonts::install(p);
+            #[cfg(not(windows))]
+            let r = match &fonts {
+                Some(f) => install(p, f, tools.as_ref()),
+                None => Err("there is no fonts folder".into()),
+            };
+            match r {
+                Ok(Some(d)) => done.push(d),
+                Ok(None) => had += 1,
+                Err(e) => failed.push(format!("{}: {e}", p.file_name().unwrap_or_default().to_string_lossy())),
+            }
+        }
+        let _ = (&fonts, &tools);
+        let n = |k: usize| if k == 1 { "1 font".to_string() } else { format!("{k} fonts") };
+        let mut say = vec![];
+        if !done.is_empty() {
+            say.push(format!("Installed {}", n(done.len())));
+        }
+        if had > 0 {
+            say.push(format!("{} installed already", n(had)));
+        }
+        if !failed.is_empty() {
+            say.push(format!("couldn't install {}", failed.join(", ")));
+        }
+        // Windows: a font in use can't be deleted, so the install isn't undone by deleting it.
+        let undo = (!cfg!(windows) && !done.is_empty()).then(|| crate::app::UndoEntry { label: format!("Install {}", n(done.len())), kind: crate::app::UndoKind::Created(done.clone()) });
+        crate::errands::Done { toast: say.join("; "), undo, changed: paths.clone(), select: None }
     });
 }

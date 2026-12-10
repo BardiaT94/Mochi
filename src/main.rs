@@ -1,4 +1,6 @@
 //! Maia: a fast, keyboard-first file manager for Linux.
+// Windows: a windowed program, with no console window of its own.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod admin;
 mod anim;
@@ -23,6 +25,7 @@ mod versions;
 mod viewer;
 mod wallpaper;
 mod clipboard;
+mod compat;
 mod colours;
 mod columns;
 mod commands;
@@ -95,6 +98,7 @@ mod project;
 mod projects;
 mod fm1;
 mod quickopen;
+#[cfg(target_os = "linux")]
 mod raise;
 // Mochi: the README card is not drawn.
 #[allow(dead_code)]
@@ -143,6 +147,8 @@ mod stats;
 mod tab;
 mod table;
 mod texmath;
+#[cfg_attr(windows, path = "win/tail.rs")]
+#[cfg_attr(target_os = "macos", path = "mac/tail.rs")]
 mod tail;
 #[cfg(any(test, feature = "testkit"))]
 mod testkit;
@@ -159,8 +165,25 @@ mod thumbs;
 mod ui;
 mod vt;
 mod wash;
+#[cfg_attr(windows, path = "win/watch.rs")]
+#[cfg_attr(target_os = "macos", path = "mac/watch.rs")]
 mod watch;
+#[cfg(windows)]
+#[path = "win/assoc.rs"]
+mod assoc;
+#[cfg(windows)]
+#[path = "win/shellfolder.rs"]
+mod shellfolder;
+#[cfg(windows)]
+#[path = "win/fonts.rs"]
+mod winfonts;
+#[cfg(windows)]
+#[path = "win/ziptool.rs"]
+mod ziptool;
+#[cfg_attr(windows, path = "win/wlclip.rs")]
+#[cfg_attr(target_os = "macos", path = "mac/wlclip.rs")]
 mod wlclip;
+#[cfg(target_os = "linux")]
 mod xclip;
 
 #[cfg(test)]
@@ -177,6 +200,7 @@ Usage: mochi [OPTIONS] [PATH...]
 Options:
   --install        Install to ~/.local/bin and add a launcher entry
   --set-default    Make Mochi the default file manager (inode/directory)
+  --unset-default  Give folders back to the previous file manager
   --set-picker     Open and save files for other apps (the desktop portal's dialog)
   --unset-picker   Give the Open and Save dialog back to the desktop
   --uninstall      Remove the launcher entry and installed binary
@@ -186,7 +210,34 @@ Options:
   -V, --version    Show the version
 ";
 
+/// Windows: `--help` and errors print to the terminal it was started from, if any, and a
+/// crash says what happened in a message box (there is no console to see it in).
+#[cfg(windows)]
+fn windows_startup() {
+    use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    std::panic::set_hook(Box::new(|info| {
+        let msg = info.to_string();
+        signals::log(&format!("panic: {msg}"));
+        compat::win::message_box("Mochi stopped", &msg);
+    }));
+}
+
 fn main() {
+    // Windows: Mochi run as its own bsdtar or bsdcat by the archive code (win/ziptool.rs).
+    #[cfg(windows)]
+    {
+        let a: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        match a.first().and_then(|x| x.to_str()) {
+            Some("--bsdtar") => std::process::exit(ziptool::bsdtar(a[1..].to_vec())),
+            Some("--bsdcat") => std::process::exit(ziptool::bsdcat(a[1..].to_vec())),
+            _ => {}
+        }
+    }
+    #[cfg(windows)]
+    windows_startup();
+    #[cfg(target_os = "macos")]
+    compat::mac::fill_path();
     memory::tune();
     let mut paths: Vec<PathBuf> = vec![];
     let mut new_window = false;
@@ -196,6 +247,10 @@ fn main() {
     let mut options = true;
     while let Some(raw) = args.next() {
         let a = if options { raw.to_str().unwrap_or("") } else { "" };
+        // macOS: the process serial number old Finders pass to an app they start.
+        if cfg!(target_os = "macos") && a.starts_with("-psn_") {
+            continue;
+        }
         match a {
             "--" if options => options = false,
             "-h" | "--help" => {
@@ -216,10 +271,11 @@ fn main() {
                 }
                 return;
             }
-            "--install" | "--set-default" | "--uninstall" => {
+            "--install" | "--set-default" | "--unset-default" | "--uninstall" => {
                 let r = match a {
                     "--install" => install::install(),
                     "--set-default" => install::set_default(),
+                    "--unset-default" => install::unset_default(),
                     _ => install::uninstall(),
                 };
                 match r {
@@ -287,6 +343,10 @@ fn main() {
             }
         }
     }
+    // Windows: "Show in folder" in a browser reaches Mochi as the folder alone; a file
+    // that just landed there is what it asked to show, so it comes selected.
+    #[cfg(windows)]
+    let paths: Vec<PathBuf> = paths.into_iter().map(|p| shellfolder::fresh_file(&p).unwrap_or(p)).collect();
     // A launch that isn't asking for its own window hands its folders to the open one.
     // Mochi: a launch without folders (the app launcher) always opens a window of its
     // own; only folders sent by other apps may join an open window.
@@ -310,8 +370,14 @@ fn main() {
     );
 }
 
+/// Windows: the Open and Save dialog for other apps is the desktop portal's, which
+/// Windows does not have.
+#[cfg(windows)]
+fn pick() {}
+
 /// A picker window for the request on standard input; its answer goes to standard
 /// output once it closes.
+#[cfg(unix)]
 fn pick() {
     use std::io::Read as _;
     let mut req = vec![];

@@ -692,7 +692,7 @@ fn ffmpeg(t: &Tools, src: &Path, args: &[&str], part: &Path, dur: Option<f64>, p
         }
         v
     });
-    let pid = child.id() as libc::pid_t;
+    let pid = child.id() as crate::compat::sys::pid_t;
     let mut stopped = false;
     let mut shown = Instant::now();
     let status = loop {
@@ -709,7 +709,7 @@ fn ffmpeg(t: &Tools, src: &Path, args: &[&str], part: &Path, dur: Option<f64>, p
         // Paused: ffmpeg is stopped where it is and carries on when resumed.
         if gate.paused() != stopped {
             stopped = !stopped;
-            unsafe { libc::kill(pid, if stopped { libc::SIGSTOP } else { libc::SIGCONT }) };
+            unsafe { crate::compat::sys::kill(pid, if stopped { crate::compat::sys::SIGSTOP } else { crate::compat::sys::SIGCONT }) };
         }
         if let Some(d) = dur {
             let f = (done_us.load(Ordering::Relaxed) as f64 / 1e6 / d).clamp(0.0, 1.0) as f32;

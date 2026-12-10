@@ -180,7 +180,7 @@ pub fn walk(sf: SmartFolder, ctx: egui::Context) -> Walk {
 
 /// The search itself: `send` takes each batch and says whether to go on.
 pub fn search(sf: &SmartFolder, send: &mut dyn FnMut(Vec<Entry>) -> bool, cancel: &AtomicBool, truncated: &AtomicBool) {
-    use std::os::unix::fs::MetadataExt;
+    use crate::compat::fs::MetadataExt;
     let text = sf.query_text();
     if text.contains("owner:") || text.contains("user:") {
         let _ = crate::query::users(true);

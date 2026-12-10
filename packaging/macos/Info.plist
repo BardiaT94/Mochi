@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Mochi</string>
+	<key>CFBundleDisplayName</key>
+	<string>Mochi</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.bardiat94.Mochi</string>
+	<key>CFBundleExecutable</key>
+	<string>mochi</string>
+	<key>CFBundleIconFile</key>
+	<string>mochi</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>@VERSION@</string>
+	<key>CFBundleVersion</key>
+	<string>@VERSION@</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>GPL-3.0-or-later. Mochi is Maia, redesigned.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Mochi shows and manages the files on your Desktop.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Mochi shows and manages the files in your Documents folder.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Mochi shows and manages the files in your Downloads folder.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>Mochi shows and manages the files on your USB drives and memory cards.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>Mochi shows and manages the files on network drives.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Mochi asks Terminal to run commands you start from it.</string>
+</dict>
+</plist>

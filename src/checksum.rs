@@ -93,7 +93,7 @@ impl Drop for Job {
     fn drop(&mut self) {
         let pid = self.pid.load(Relaxed);
         if pid != 0 && !self.done.load(Relaxed) {
-            unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+            unsafe { crate::compat::sys::kill(pid as i32, crate::compat::sys::SIGKILL) };
         }
     }
 }

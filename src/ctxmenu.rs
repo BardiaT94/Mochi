@@ -39,6 +39,8 @@ pub enum Act {
     TagPlace(TagAct, String, u64),
     /// Mochi: choose these folders' colour and symbol.
     FolderLook,
+    /// Mochi: install these font files.
+    InstallFonts,
     None,
 }
 
@@ -250,6 +252,8 @@ pub fn build(app: &mut App, panel: u64, pos: Pos2, background: bool) -> Popup {
         }
         if !computer {
             items.push(Item::sep());
+            // Windows: bookmarks (pinned folders in the sidebar), as Maia has them.
+            #[cfg(windows)]
             items.push(Item::cmd(Cmd::ToggleBookmark));
             items.push(Item::cmd(Cmd::Properties));
         }
@@ -295,9 +299,14 @@ pub fn build(app: &mut App, panel: u64, pos: Pos2, background: bool) -> Popup {
             let db = crate::mime::mime_db();
             let first_file = ents.iter().find(|e| !e.1).unwrap();
             let mime = db.for_path(&first_file.0, false);
-            let mut kids: Vec<Item> = crate::mime::apps()
-                .for_mime(&mime)
-                .into_iter()
+            // Windows: the apps the shell has for the file's type.
+            #[cfg(windows)]
+            let (_, list) = (&mime, crate::assoc::apps_for(&first_file.0, false));
+            #[cfg(windows)]
+            let found = list.iter();
+            #[cfg(unix)]
+            let found = crate::mime::apps().for_mime(&mime).into_iter();
+            let mut kids: Vec<Item> = found
                 .take(12)
                 .map(|a| Item { id: format!("app:{}", a.id), label: a.name.clone(), act: Act::OpenWith(a.id.clone()), children: vec![] })
                 .collect();
@@ -436,7 +445,8 @@ pub fn build(app: &mut App, panel: u64, pos: Pos2, background: bool) -> Popup {
         }
         items.push(Item::cmd(Cmd::DeletePermanent));
         items.push(Item::sep());
-        // Mochi: no Tags or What's Using This entries.
+        // Mochi: no Tags, bookmark or What's Using This entries (Windows: bookmarks).
+        #[cfg(windows)]
         if all_dirs {
             items.push(Item::cmd(Cmd::ToggleBookmark));
         }
@@ -446,6 +456,14 @@ pub fn build(app: &mut App, panel: u64, pos: Pos2, background: bool) -> Popup {
         }
         if !in_trash && ents.iter().any(|e| !app.shelf.has(&e.0)) {
             items.push(Item::labeled(Cmd::AddToShelf, "Add to Shelf"));
+        }
+        // Mochi: font files installed for every app, several at once.
+        if !in_trash && t.archive.is_none() {
+            let paths: Vec<PathBuf> = ents.iter().map(|e| e.0.clone()).collect();
+            if crate::fontview::all_installable(&paths) {
+                let label = if paths.len() == 1 { "Install Font".to_string() } else { format!("Install {} Fonts", paths.len()) };
+                items.push(Item { id: "install_fonts".into(), label, act: Act::InstallFonts, children: vec![] });
+            }
         }
         // Mochi: a folder's own colour and symbol.
         if all_dirs && !in_trash {
@@ -498,8 +516,13 @@ pub fn build_place(panel: u64, path: PathBuf, bookmarked: bool, drive: Option<cr
         items.push(Item { id: "terminal_here".into(), label: "Open Terminal Here".into(), act: Act::Terminal(path.clone()), children: vec![] });
         items.push(Item::sep());
         items.push(place("copy_path", "Copy As Path", PlaceAct::CopyPath));
-        items.push(Item::sep());
-        items.push(if bookmarked { place("unbookmark", "Remove Bookmark", PlaceAct::RemoveBookmark) } else { place("bookmark", "Add Bookmark", PlaceAct::AddBookmark) });
+        #[cfg(windows)]
+        {
+            items.push(Item::sep());
+            items.push(if bookmarked { place("unbookmark", "Remove Bookmark", PlaceAct::RemoveBookmark) } else { place("bookmark", "Add Bookmark", PlaceAct::AddBookmark) });
+        }
+        #[cfg(unix)]
+        let _ = bookmarked;
         if let Some(uri) = network {
             items.push(Item::sep());
             items.push(Item { id: "disconnect".into(), label: "Disconnect".into(), act: Act::Disconnect(uri), children: vec![] });
@@ -981,10 +1004,10 @@ pub fn draw(app: &mut App, ctx: &egui::Context, st: &mut CtxState) -> bool {
         match it.act {
             Act::Cmd(c) => app.actions.push(Action::Cmd(c)),
             Act::OpenWith(id) => {
-                if let Some(a) = crate::mime::apps().by_id(&id) {
+                if let Some(a) = crate::mime::app_by_id(&id) {
                     let files: Vec<PathBuf> = st.targets.iter().filter(|p| !p.is_dir()).cloned().collect();
                     let cwd = files.first().and_then(|f| f.parent().map(|p| p.to_path_buf()));
-                    if let Err(e) = crate::mime::launch(a, &files, cwd.as_deref()) {
+                    if let Err(e) = crate::mime::launch(&a, &files, cwd.as_deref()) {
                         app.toast(format!("Couldn't launch {}: {e}", a.name));
                     }
                 }
@@ -1026,6 +1049,10 @@ pub fn draw(app: &mut App, ctx: &egui::Context, st: &mut CtxState) -> bool {
                 let label = format!("{} {} {tag}", if on { "Untag" } else { "Tag" }, what_tagged(&paths));
                 let how = if on { crate::tags::How::Remove(tag) } else { crate::tags::How::Add(tag) };
                 crate::tags::start(app, crate::tags::Job::Edit(paths, how), crate::tags::Record::New(label));
+            }
+            Act::InstallFonts => {
+                let paths = st.targets.clone();
+                crate::fontview::start_install_many(app, paths);
             }
             Act::FolderLook => {
                 let paths: Vec<PathBuf> = st.targets.iter().filter(|p| p.is_dir()).cloned().collect();

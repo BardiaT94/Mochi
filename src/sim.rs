@@ -171,12 +171,12 @@ pub fn fixture(name: &str) -> PathBuf {
     for i in 0..600 {
         w(&format!("Big/file{i:04}.{}", ["txt", "rs", "png", "md", "json", "log"][i % 6]), "x");
     }
-    let _ = std::os::unix::fs::symlink(h.join("Documents"), h.join("docs-link"));
-    let _ = std::os::unix::fs::symlink(h.join("nowhere"), h.join("broken-link"));
+    let _ = crate::compat::fs::symlink(h.join("Documents"), h.join("docs-link"));
+    let _ = crate::compat::fs::symlink(h.join("nowhere"), h.join("broken-link"));
     let fifo = std::ffi::CString::new(h.join("pipe").into_os_string().into_encoded_bytes()).unwrap();
     unsafe { libc::mkfifo(fifo.as_ptr(), 0o644) };
     std::fs::create_dir_all(h.join("Locked")).unwrap();
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     std::fs::set_permissions(h.join("Locked"), std::fs::Permissions::from_mode(0o000)).unwrap();
     h
 }
@@ -294,7 +294,7 @@ case "$method" in
   *) echo "unknown method $method" >&2; exit 1 ;;
 esac
 "#;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     for (n, body) in [("lsblk", lsblk), ("udisksctl", udisks), ("gdbus", gdbus)] {
         std::fs::write(d.join(n), body).unwrap();
         std::fs::set_permissions(d.join(n), std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -375,7 +375,7 @@ if [ "$1" = mount ]; then
 fi
 echo "gio: unknown $*" >&2; exit 1
 "#;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     std::fs::write(d.join("gio"), gio).unwrap();
     std::fs::set_permissions(d.join("gio"), std::fs::Permissions::from_mode(0o755)).unwrap();
     d
@@ -405,7 +405,7 @@ done
 for d in "${opened[@]}"; do chmod u-w "$d" 2>/dev/null; done
 exit $rc
 "#;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     std::fs::write(d.join("pkexec"), script).unwrap();
     std::fs::set_permissions(d.join("pkexec"), std::fs::Permissions::from_mode(0o755)).unwrap();
     d
@@ -457,7 +457,7 @@ pub fn fake_editors(name: &str) -> PathBuf {
     std::fs::create_dir_all(&d).unwrap();
     for e in ["code", "zed", "nvim"] {
         std::fs::write(d.join(e), "#!/bin/sh\nexit 0\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
+        use crate::compat::fs::PermissionsExt;
         let _ = std::fs::set_permissions(d.join(e), std::fs::Permissions::from_mode(0o755));
     }
     d
@@ -4167,7 +4167,7 @@ mod journeys {
         if !sandboxed() {
             return;
         }
-        use std::os::unix::fs::PermissionsExt;
+        use crate::compat::fs::PermissionsExt;
         let home = fixture("refusedrename");
         let d = home.join("Documents/Taxes/2025");
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
@@ -6761,7 +6761,7 @@ mod journeys {
         if !sandboxed() {
             return;
         }
-        use std::os::unix::fs::MetadataExt;
+        use crate::compat::fs::MetadataExt;
         let home = fixture("filterlang");
         let d = home.join("Documents");
         let now = std::time::SystemTime::now();
@@ -7062,7 +7062,7 @@ mod journeys {
         // Installed from the .deb: the package goes to dpkg through pkexec, which asks for
         // the password while the row says it is installing.
         use crate::update::Installed;
-        use std::os::unix::fs::PermissionsExt;
+        use crate::compat::fs::PermissionsExt;
         let deb = Installed::Deb.package("v9.9.9").unwrap();
         let app = Installed::AppImage(PathBuf::new()).package("v9.9.9").unwrap();
         let (deb_bytes, app_bytes) = (b"!<arch>\nthe new package".to_vec(), b"\x7fELF the new AppImage".to_vec());
@@ -8122,7 +8122,7 @@ mod journeys {
         let hook = repo.join(".git/hooks/pre-commit");
         std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
         std::fs::write(&hook, "#!/bin/sh\necho 'lint: view.rs has a trailing space' >&2\nexit 1\n").unwrap();
-        std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&hook, crate::compat::fs::PermissionsExt::from_mode(0o755)).unwrap();
         std::fs::write(repo.join("src/view.rs"), "fn view() { draw(); } \n").unwrap();
         crate::gitstatus::rescan(&repo);
         wait_until(&mut s, "changed again", 10, |s| changes(s).unstaged == ["src/view.rs"]);
@@ -9341,7 +9341,7 @@ mod journeys {
         let locked = home.join("System");
         std::fs::create_dir_all(&locked).unwrap();
         std::fs::write(locked.join("keep.conf"), "x").unwrap();
-        use std::os::unix::fs::PermissionsExt;
+        use crate::compat::fs::PermissionsExt;
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
         let mut s = Sim::new(&home.join("Documents"), vec2(1280.0, 800.0));
         s.cmd(ViewDetails);
@@ -10905,7 +10905,7 @@ mod journeys {
         // Poppler but no TeX, as on a computer without TeX Live.
         let empty = root().join("formulas-none");
         std::fs::create_dir_all(&empty).unwrap();
-        let _ = std::os::unix::fs::symlink("/usr/bin/pdftocairo", empty.join("pdftocairo"));
+        let _ = crate::compat::fs::symlink("/usr/bin/pdftocairo", empty.join("pdftocairo"));
         crate::drives::FAKE.with(|f| *f.borrow_mut() = Some(empty.clone()));
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
         s.cmd(ToggleInspector);
@@ -12814,7 +12814,7 @@ mod journeys {
         assert!(ok);
         let drv = fake_drives("surfaces");
         for t in ["magick", "ffmpeg", "ffprobe", "pdfunite", "pdfseparate", "heif-dec"] {
-            let _ = std::os::unix::fs::symlink(std::fs::read_link(tools.join(t)).unwrap(), drv.join(t));
+            let _ = crate::compat::fs::symlink(std::fs::read_link(tools.join(t)).unwrap(), drv.join(t));
         }
         crate::drives::FAKE.with(|f| *f.borrow_mut() = Some(drv.clone()));
         struct Reset;
@@ -13720,7 +13720,7 @@ mod journeys {
         let mut cmd = Command::new("sleep");
         cmd.arg("120");
         unsafe {
-            std::os::unix::process::CommandExt::pre_exec(&mut cmd, move || if libc::dup2(fd, 200) < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+            crate::compat::process::CommandExt::pre_exec(&mut cmd, move || if libc::dup2(fd, 200) < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
         }
         let c = spawn(&mut cmd, &mut kids);
         drop(held);
@@ -14025,7 +14025,7 @@ mod journeys {
         s.act("key ctrl+z");
         wait_until(&mut s, "undone", 10, |_| std::fs::read_to_string(&file).ok().as_deref() == Some("fourth draft, the one in use\n"));
         // Snapshots only root may read.
-        use std::os::unix::fs::PermissionsExt;
+        use crate::compat::fs::PermissionsExt;
         std::fs::set_permissions(d.join("vol/.snapshots"), std::fs::Permissions::from_mode(0o000)).unwrap();
         select_path(&mut s, &file);
         s.cmd(PreviousVersions);
@@ -16314,7 +16314,7 @@ mod journeys {
             return;
         }
         use crate::compare::{Diff, mark};
-        use std::os::unix::fs::PermissionsExt;
+        use crate::compat::fs::PermissionsExt;
         let home = fixture("together");
         let (a, b) = (home.join("Work"), home.join("Backup"));
         std::fs::create_dir_all(a.join("sub")).unwrap();
@@ -16743,7 +16743,7 @@ mod journeys {
         let mut any = false;
         for name in ["magick", "convert"] {
             if let Some(real) = std::env::split_paths(&path).map(|d| d.join(name)).find(|m| m.is_file()) {
-                let _ = std::os::unix::fs::symlink(real, dir.join(name));
+                let _ = crate::compat::fs::symlink(real, dir.join(name));
                 any = true;
             }
         }
@@ -18335,7 +18335,7 @@ mod journeys {
         wait_until(&mut s, "the copied file pasted", 10, |_| pics.join("report.md").exists());
         // A folder that can't be written.
         *crate::clipboard::OFFER.lock().unwrap() = Some(("image/png".into(), png.clone()));
-        use std::os::unix::fs::PermissionsExt;
+        use crate::compat::fs::PermissionsExt;
         let ro = home.join("Read only");
         std::fs::create_dir_all(&ro).unwrap();
         std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o555)).unwrap();
@@ -18431,7 +18431,7 @@ mod journeys {
         let fake = root().join("phone-tools");
         let _ = std::fs::create_dir_all(&fake);
         if have_bsdtar {
-            let _ = std::os::unix::fs::symlink("/usr/bin/bsdtar", fake.join("bsdtar"));
+            let _ = crate::compat::fs::symlink("/usr/bin/bsdtar", fake.join("bsdtar"));
         }
         crate::drives::FAKE.with(|f| *f.borrow_mut() = Some(fake.clone()));
         select_names(&mut s, &["Taxes", "report.md"]);
@@ -18550,7 +18550,7 @@ mod journeys {
         let dl = home.join("Downloads");
         std::fs::write(dl.join("notes.txt"), "plain").unwrap();
         let mark = |f: &str, name: &str, url: &str| {
-            use std::os::unix::ffi::OsStrExt;
+            use crate::compat::ffi::OsStrExt;
             let c = std::ffi::CString::new(dl.join(f).as_os_str().as_bytes()).unwrap();
             let n = std::ffi::CString::new(name).unwrap();
             unsafe { libc::setxattr(c.as_ptr(), n.as_ptr(), url.as_ptr().cast(), url.len(), 0) == 0 }
@@ -18745,7 +18745,7 @@ mod journeys {
             let p = dir.join(format!("file{i:05}.{}", ["txt", "png", "pdf", "zip"][i % 4]));
             std::fs::write(&p, b"").unwrap();
             if i % 10 == 0 {
-                use std::os::unix::ffi::OsStrExt;
+                use crate::compat::ffi::OsStrExt;
                 let c = std::ffi::CString::new(p.as_os_str().as_bytes()).unwrap();
                 let url = format!("https://{}/{i}", sites[i / 10 % 4]);
                 unsafe { libc::setxattr(c.as_ptr(), c"user.xdg.origin.url".as_ptr(), url.as_ptr().cast(), url.len(), 0) };
@@ -18807,7 +18807,7 @@ mod journeys {
         );
         let gh = d.join("gh");
         std::fs::write(&gh, script).unwrap();
-        use std::os::unix::fs::PermissionsExt;
+        use crate::compat::fs::PermissionsExt;
         std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
         d
     }

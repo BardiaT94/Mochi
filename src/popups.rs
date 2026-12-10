@@ -209,7 +209,7 @@ impl PropSnap {
                 Err(_) => (false, 0),
             }).collect();
         }
-        use std::os::unix::fs::MetadataExt;
+        use crate::compat::fs::MetadataExt;
         s.perms = paths.iter().filter_map(|p| std::fs::symlink_metadata(p).ok()).map(|m| (m.mode() & 0o7777, m.uid(), m.gid(), m.is_dir())).collect();
         s
     }
@@ -1955,7 +1955,7 @@ fn goto(app: &mut App, ctx: &egui::Context, st: &mut GoToState) -> bool {
                     resp.scroll_to_me(None);
                 }
                 if resp.clicked() {
-                    go = Some((it.path.clone(), it.is_dir, ui.input(|i| i.modifiers.ctrl)));
+                    go = Some((it.path.clone(), it.is_dir, ui.input(|i| i.modifiers.command)));
                 }
             }
         });
@@ -3572,8 +3572,12 @@ fn options(app: &mut App, ctx: &egui::Context, st: &mut OptState) -> bool {
     }
     let searching = !st.query.trim().is_empty();
     let rows: Vec<usize> = if searching { find_options(&st.query) } else { (0..OPTS.len()).filter(|&i| OPTS[i].1 == section).collect() };
-    // Install only for a copy that isn't the installed one.
-    let all: Vec<usize> = rows.into_iter().filter(|&i| OPTS[i].0 != Opt::Install || !crate::install::installed_here()).collect();
+    // Install only for a copy that isn't the installed one. Windows draws the Open and
+    // Save dialogs inside each app, so that switch can't do anything there. macOS: an app
+    // is installed by dragging it to Applications, Finder stays the file manager and the
+    // Open and Save dialogs are its own.
+    let mac_off = |o: Opt| cfg!(target_os = "macos") && matches!(o, Opt::Install | Opt::Picker | Opt::DefaultFm);
+    let all: Vec<usize> = rows.into_iter().filter(|&i| OPTS[i].0 != Opt::Install || !crate::install::installed_here()).filter(|&i| !(cfg!(windows) && OPTS[i].0 == Opt::Picker)).filter(|&i| !mac_off(OPTS[i].0)).collect();
     // A section's groups fold away, for as long as Maia runs; the keys walk the rows
     // still out, and a search finds every option, folded or not.
     let fold_id = Id::new("options folded");
@@ -6260,10 +6264,20 @@ fn open_with(app: &mut App, ctx: &egui::Context, paths: &mut Vec<PathBuf>, query
     let db = crate::mime::mime_db();
     let first = paths[0].clone();
     let mime = db.for_path(&first, false);
+    #[cfg(unix)]
     let apps = crate::mime::apps();
+    #[cfg(unix)]
     let list: Vec<&crate::mime::App> = if *all { apps.apps.iter().filter(|a| !a.hidden).collect() } else { apps.for_mime(&mime) };
+    // Windows: the shell's apps for the type (all registered ones under "Show all").
+    #[cfg(windows)]
+    let shell_apps = crate::assoc::apps_for(&first, *all);
+    #[cfg(windows)]
+    let list: Vec<&crate::mime::App> = shell_apps.iter().collect();
+    #[cfg(windows)]
+    let mut more = false;
     let q = fuzzy::Query::new(query);
     let mut launch: Option<crate::mime::App> = None;
+    #[cfg_attr(windows, allow(unused_mut))]
     let mut set_def: Option<String> = None;
     let mut run: Option<String> = None;
     // Typing filters the apps, unless the command field has the keyboard.
@@ -6283,6 +6297,8 @@ fn open_with(app: &mut App, ctx: &egui::Context, paths: &mut Vec<PathBuf>, query
                     if ui.add(egui::Button::new(label).frame(false)).clicked() {
                         launch = Some((*a).clone());
                     }
+                    // Windows lets only its own window set a default ("More apps…").
+                    #[cfg(unix)]
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if crate::kit::small_button(ui, "Set default", &pal).clicked() {
                             set_def = Some(a.id.clone());
@@ -6294,7 +6310,17 @@ fn open_with(app: &mut App, ctx: &egui::Context, paths: &mut Vec<PathBuf>, query
                 ui.label(egui::RichText::new("No registered applications for this type.").color(pal.text_dim));
             }
         });
+        #[cfg(unix)]
         ui.checkbox(all, "Show all applications");
+        #[cfg(windows)]
+        ui.horizontal(|ui| {
+            ui.checkbox(all, "Show all applications");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if crate::kit::small_button(ui, "More apps…", &pal).on_hover_text("Windows' own Open with: the Store, any program, and Always use this app").clicked() {
+                    more = true;
+                }
+            });
+        });
         // Or any command, the files after it (or where %f / %F put them).
         ui.add_space(4.0);
         ui.horizontal(|ui| {
@@ -6306,6 +6332,11 @@ fn open_with(app: &mut App, ctx: &egui::Context, paths: &mut Vec<PathBuf>, query
             }
         });
     });
+    #[cfg(windows)]
+    if more {
+        crate::assoc::system_dialog(&first);
+        return false;
+    }
     if let Some(c) = run {
         let command = if c.contains('%') { c.clone() } else { format!("{c} %F") };
         crate::ctxmenu::run_command(app, crate::config::CustomAction { name: c, command, files: true, folders: true, ..Default::default() }, paths);

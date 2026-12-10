@@ -286,7 +286,7 @@ pub fn header_dims(b: &[u8]) -> Option<(u32, u32)> {
 /// What ffprobe says, from the kept answers when the file is as it was. None when it
 /// was stopped.
 fn media(p: &Path, tools: Option<&crate::drives::Tools>) -> Option<Facts> {
-    use std::os::unix::fs::MetadataExt;
+    use crate::compat::fs::MetadataExt;
     let Some(t) = tools.filter(|t| t.has("ffprobe")) else { return Some(Facts::default()) };
     let Ok(m) = std::fs::metadata(p) else { return Some(Facts::default()) };
     let stamp = (m.size(), m.mtime(), m.mtime_nsec());

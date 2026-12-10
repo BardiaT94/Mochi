@@ -636,7 +636,7 @@ impl Tab {
     /// Drop the rows of `gone` and of everything under them, until the listing is read
     /// again. Returns whether any row went.
     fn forget(&mut self, gone: &[PathBuf]) -> bool {
-        use std::os::unix::ffi::OsStrExt;
+        use crate::compat::ffi::OsStrExt;
         let gone: HashSet<&[u8]> = gone.iter().filter(|g| g.starts_with(&self.path)).map(|g| g.as_os_str().as_bytes()).collect();
         if gone.is_empty() {
             return false;
@@ -1593,9 +1593,25 @@ fn type_keys<'a>(items: impl Iterator<Item = &'a Entry>) -> Vec<Option<u64>> {
     idx.into_iter().map(|k| Some(rank[k])).collect()
 }
 
+/// Windows: as Explorer names it, "Data (D:)", or "Local Disk (C:)" for one with no name.
+#[cfg(windows)]
+pub fn volume_label(device: &str, mount: &Path) -> String {
+    let name = crate::compat::win::volume_name(mount).unwrap_or_default();
+    let name = if !name.is_empty() {
+        name
+    } else if device.len() == 2 && crate::compat::win::drive_is_remote(device.as_bytes()[0]) {
+        "Network Drive".into()
+    } else {
+        "Local Disk".into()
+    };
+    format!("{name} ({device})")
+}
+
+#[cfg(unix)]
 pub fn volume_label(device: &str, mount: &Path) -> String {
     if mount == Path::new("/") {
-        return "Root".into();
+        // macOS: the startup disk, as Finder names it unless renamed.
+        return if cfg!(target_os = "macos") { "Macintosh HD" } else { "Root" }.into();
     }
     // /dev/disk/by-label/<label> -> ../../sdX
     if let Ok(rd) = std::fs::read_dir("/dev/disk/by-label") {

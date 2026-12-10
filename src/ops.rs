@@ -733,9 +733,17 @@ fn finish_moves(later: Vec<Later>, p: &Mutex<Progress>) {
     }
 }
 
+/// Windows: nothing flushes a whole drive without admin rights; the copy is left to the
+/// system's write-back, as Explorer does.
+#[cfg(windows)]
+fn syncfs(_dir: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
 fn syncfs(dir: &Path) -> std::io::Result<()> {
     let f = fs::File::open(dir)?;
-    match unsafe { libc::syncfs(std::os::fd::AsRawFd::as_raw_fd(&f)) } {
+    match unsafe { crate::compat::lx::syncfs(std::os::fd::AsRawFd::as_raw_fd(&f)) } {
         0 => Ok(()),
         _ => Err(std::io::Error::last_os_error()),
     }
@@ -1020,7 +1028,7 @@ fn copy_tree(
     let m = fs::symlink_metadata(src)?;
     let ft = m.file_type();
     {
-        use std::os::unix::fs::FileTypeExt;
+        use crate::compat::fs::FileTypeExt;
         // Devices, FIFOs and sockets: reading them can block forever or never end
         // (/dev/zero would fill the disk). Skip them with an error instead.
         if ft.is_fifo() || ft.is_socket() || ft.is_char_device() || ft.is_block_device() {
@@ -1030,7 +1038,7 @@ fn copy_tree(
     }
     if ft.is_symlink() {
         let target = fs::read_link(src)?;
-        std::os::unix::fs::symlink(target, dst)?;
+        crate::compat::fs::symlink(target, dst)?;
         p.lock().unwrap().done_files += 1;
     } else if ft.is_dir() {
         if !(merge && dst.is_dir()) {
@@ -1115,9 +1123,13 @@ fn copy_tree(
 /// for shared extents, where no byte was written that could come back different.
 fn copy_data(r: &fs::File, w: &fs::File, len: u64, p: &Mutex<Progress>, cancel: &Gate, ctx: &egui::Context) -> std::io::Result<Option<u64>> {
     use std::hash::{BuildHasher, Hasher};
+    #[cfg(unix)]
     use std::os::fd::AsRawFd;
+    #[cfg(unix)]
     const FICLONE: libc::c_ulong = 0x4004_9409;
+    #[cfg(unix)]
     let (rf, wf) = (r.as_raw_fd(), w.as_raw_fd());
+    #[cfg(unix)]
     if len > 0 && unsafe { libc::ioctl(wf, FICLONE, rf) } == 0 {
         p.lock().unwrap().done_bytes += len * cancel.weight();
         return Ok(None);
@@ -1132,15 +1144,28 @@ fn copy_data(r: &fs::File, w: &fs::File, len: u64, p: &Mutex<Progress>, cancel: 
             since_repaint = 0;
         }
     };
-    let (mut kernel, mut done) = (hash.is_none(), 0u64);
+    // Windows: always through the buffer (no kernel copy to ask for).
+    #[cfg_attr(windows, allow(unused_mut))]
+    let (mut kernel, mut done) = (cfg!(unix) && hash.is_none(), 0u64);
+    #[cfg_attr(windows, allow(unused_mut, unused_variables))]
     let (mut started, mut flushed) = (0u64, 0u64);
     let mut buf = if kernel { vec![] } else { vec![0u8; len.clamp(64 << 10, 1 << 20) as usize] };
     loop {
         if cancel.stop() {
             return Err(std::io::Error::other("cancelled"));
         }
+        #[cfg(windows)]
+        let n = {
+            let n = (&*r).read(&mut buf)?;
+            (&*w).write_all(&buf[..n])?;
+            if let Some(h) = &mut hash {
+                h.write(&buf[..n]);
+            }
+            n
+        };
+        #[cfg(unix)]
         let n = if kernel {
-            let n = unsafe { libc::copy_file_range(rf, std::ptr::null_mut(), wf, std::ptr::null_mut(), 4 << 20, 0) };
+            let n = unsafe { crate::compat::lx::copy_file_range(rf, std::ptr::null_mut(), wf, std::ptr::null_mut(), 4 << 20, 0) };
             let e = std::io::Error::last_os_error();
             // Not offered between these two files, or a file that only tells its size
             // when read (/proc): the plain way, from where it got to.
@@ -1163,6 +1188,7 @@ fn copy_data(r: &fs::File, w: &fs::File, len: u64, p: &Mutex<Progress>, cancel: 
         };
         if n == 0 {
             // Mochi: what is still only in memory counts towards the next flush.
+            #[cfg(unix)]
             settle_tail(wf, done - flushed);
             return Ok(hash.map(|h| h.finish()));
         }
@@ -1171,12 +1197,13 @@ fn copy_data(r: &fs::File, w: &fs::File, len: u64, p: &Mutex<Progress>, cancel: 
         // is handed to the drive, and the one before it waited for: on a slow drive the
         // bytes counted are bytes on it, so the bar moves as the copy does (else it was
         // full at once, and the job then sat waiting on the kernel's flush).
+        #[cfg(unix)]
         if done - started >= FLUSH_WINDOW {
             unsafe {
-                libc::sync_file_range(wf, started as i64, (done - started) as i64, libc::SYNC_FILE_RANGE_WRITE);
+                crate::compat::lx::sync_file_range(wf, started as i64, (done - started) as i64, crate::compat::lx::SYNC_FILE_RANGE_WRITE);
                 if started > flushed {
-                    libc::sync_file_range(wf, flushed as i64, (started - flushed) as i64, libc::SYNC_FILE_RANGE_WAIT_BEFORE | libc::SYNC_FILE_RANGE_WRITE | libc::SYNC_FILE_RANGE_WAIT_AFTER);
-                    libc::posix_fadvise(wf, flushed as i64, (started - flushed) as i64, libc::POSIX_FADV_DONTNEED);
+                    crate::compat::lx::sync_file_range(wf, flushed as i64, (started - flushed) as i64, crate::compat::lx::SYNC_FILE_RANGE_WAIT_BEFORE | crate::compat::lx::SYNC_FILE_RANGE_WRITE | crate::compat::lx::SYNC_FILE_RANGE_WAIT_AFTER);
+                    crate::compat::lx::posix_fadvise(wf, flushed as i64, (started - flushed) as i64, crate::compat::lx::POSIX_FADV_DONTNEED);
                     flushed = started;
                 }
             }
@@ -1187,6 +1214,7 @@ fn copy_data(r: &fs::File, w: &fs::File, len: u64, p: &Mutex<Progress>, cancel: 
 }
 
 /// Mochi: how far ahead of the drive a copy may write (see `copy_data`).
+#[cfg(unix)]
 const FLUSH_WINDOW: u64 = 16 << 20;
 
 thread_local! {
@@ -1197,11 +1225,12 @@ thread_local! {
 
 /// A file's last bytes, not yet waited for: counted, and the destination's file system
 /// flushed once enough has gathered.
+#[cfg(unix)]
 fn settle_tail(wf: i32, bytes: u64) {
     UNFLUSHED.with(|u| {
         let n = u.get() + bytes;
         if n >= 4 * FLUSH_WINDOW {
-            unsafe { libc::syncfs(wf) };
+            unsafe { crate::compat::lx::syncfs(wf) };
             u.set(0);
         } else {
             u.set(n);
@@ -1228,8 +1257,13 @@ enum Label {
     Fresh,
 }
 
+/// Windows: no extended attributes to carry (alternate data streams are not copied yet).
+#[cfg(not(target_os = "linux"))]
+fn copy_attrs(_src: &Path, _dst: &Path, _label: Label) {}
+
+#[cfg(target_os = "linux")]
 fn copy_attrs(src: &Path, dst: &Path, label: Label) {
-    use std::os::unix::ffi::OsStrExt;
+    use crate::compat::ffi::OsStrExt;
     let (Ok(s), Ok(d)) = (std::ffi::CString::new(src.as_os_str().as_bytes()), std::ffi::CString::new(dst.as_os_str().as_bytes())) else { return };
     let mut names = vec![0u8; 1024];
     let n = loop {
@@ -1340,6 +1374,7 @@ fn place_one(from: &Path, to: &Path, over: bool, p: &Mutex<Progress>, cancel: &G
 /// removed and the copy fails: for a move, its original stays.
 fn checked(gate: &Gate, p: &Mutex<Progress>, at: &Path, r: std::io::Result<()>) -> std::io::Result<()> {
     use std::hash::{BuildHasher, Hasher};
+    #[cfg(unix)]
     use std::os::fd::AsRawFd;
     let Some(c) = &gate.check else { return r };
     let files = std::mem::take(&mut *c.written.borrow_mut());
@@ -1356,7 +1391,8 @@ fn checked(gate: &Gate, p: &Mutex<Progress>, at: &Path, r: std::io::Result<()>) 
         }
         p.lock().unwrap().current = format!("Checking {}", name_of(f));
         let file = fs::File::open(f)?;
-        unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED) };
+        #[cfg(unix)]
+        unsafe { crate::compat::lx::posix_fadvise(file.as_raw_fd(), 0, 0, crate::compat::lx::POSIX_FADV_DONTNEED) };
         let mut h = c.keys.build_hasher();
         loop {
             let n = (&file).read(&mut buf)?;
@@ -1387,7 +1423,7 @@ pub const SPOILED: &str = "spoiled on the way";
 
 #[cfg(test)]
 fn spoil(w: &fs::File, src: &Path) {
-    use std::os::unix::fs::FileExt;
+    use crate::compat::fs::FileExt;
     if name_of(src).starts_with(SPOILED) {
         let mut b = [0u8; 1];
         let _ = fs::File::open(src).and_then(|f| f.read_at(&mut b, 0));
@@ -1527,7 +1563,7 @@ fn disks_of(kind: &OpKind) -> Vec<String> {
         return vec![];
     }
     let mountinfo = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
-    let mut disks: Vec<String> = devs.into_iter().map(|d| disk_key((libc::major(d), libc::minor(d)), Path::new("/sys"), &mountinfo)).collect();
+    let mut disks: Vec<String> = devs.into_iter().map(|d| disk_key((crate::compat::sys::major(d), crate::compat::sys::minor(d)), Path::new("/sys"), &mountinfo)).collect();
     disks.sort();
     disks.dedup();
     disks
@@ -1535,14 +1571,14 @@ fn disks_of(kind: &OpKind) -> Vec<String> {
 
 /// The device of `p`, or of the nearest folder above it that exists.
 pub(crate) fn dev_of(p: &Path) -> Option<u64> {
-    use std::os::unix::fs::MetadataExt;
+    use crate::compat::fs::MetadataExt;
     p.ancestors().find_map(|a| fs::symlink_metadata(a).ok()).map(|m| m.dev())
 }
 
 /// The disk `p` is on, by the name the kernel gives it (nvme0n1, sda).
 pub fn disk_of(p: &Path) -> Option<String> {
     let d = dev_of(p)?;
-    Some(disk_key((libc::major(d), libc::minor(d)), Path::new("/sys"), &fs::read_to_string("/proc/self/mountinfo").unwrap_or_default()))
+    Some(disk_key((crate::compat::sys::major(d), crate::compat::sys::minor(d)), Path::new("/sys"), &fs::read_to_string("/proc/self/mountinfo").unwrap_or_default()))
 }
 
 /// The physical disk under device `dev` (major, minor), found in the sysfs at `sys`:

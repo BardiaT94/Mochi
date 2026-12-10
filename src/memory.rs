@@ -20,6 +20,7 @@ pub fn tune() {
     }
     TUNED.store(true, std::sync::atomic::Ordering::Relaxed);
     // A fixed threshold also stops glibc from raising it.
+    #[cfg(target_os = "linux")]
     unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 256 * 1024) };
 }
 
@@ -36,6 +37,7 @@ pub fn idle() {
     }
     let free = free_bytes();
     if free > TRIMMED_AT.load(Relaxed) + (8 << 20) {
+        #[cfg(target_os = "linux")]
         unsafe { libc::malloc_trim(0) };
         TRIMMED_AT.store(free_bytes(), Relaxed);
     } else if free < TRIMMED_AT.load(Relaxed) {
@@ -49,7 +51,11 @@ pub fn idle() {
 /// read here as unsigned, which holds up to 4 GB).
 #[allow(deprecated)]
 fn free_bytes() -> usize {
-    unsafe { libc::mallinfo() }.fordblks as u32 as usize
+    #[cfg(target_os = "linux")]
+    return unsafe { libc::mallinfo() }.fordblks as u32 as usize;
+    // Windows: the system heap has no arena counters to read; nothing gets trimmed.
+    #[cfg(not(target_os = "linux"))]
+    0
 }
 
 /// Resident and peak memory of this process, in KB (test builds measure with it).

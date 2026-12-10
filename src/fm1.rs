@@ -6,7 +6,7 @@
 //! D-Bus library: one connection, one name, three methods.
 
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
+use crate::compat::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
@@ -246,6 +246,7 @@ impl Bus {
                 if let Some(p) = kv.strip_prefix("path=") {
                     return UnixStream::connect(p).ok();
                 }
+                #[cfg(target_os = "linux")]
                 if let Some(n) = kv.strip_prefix("abstract=") {
                     use std::os::linux::net::SocketAddrExt;
                     let addr = std::os::unix::net::SocketAddr::from_abstract_name(n.as_bytes()).ok()?;
@@ -261,7 +262,7 @@ impl Bus {
     }
 
     fn auth(&mut self) -> Option<()> {
-        let uid = unsafe { libc::getuid() }.to_string();
+        let uid = unsafe { crate::compat::sys::getuid() }.to_string();
         let hex: String = uid.bytes().map(|b| format!("{b:02x}")).collect();
         self.s.write_all(format!("\0AUTH EXTERNAL {hex}\r\n").as_bytes()).ok()?;
         let mut line = vec![];
@@ -466,7 +467,7 @@ pub fn headless(address: &str, sock: &Path, open_window: impl Fn(&Request, Optio
 /// paths as a launch's (files shown in their folder), and properties asked for once it
 /// listens.
 pub fn open_window(r: &Request, token: Option<&str>, sock: &Path) {
-    use std::os::unix::process::CommandExt;
+    use crate::compat::process::CommandExt;
     let paths: &[PathBuf] = match r {
         Request::Open(p) | Request::Show(p) | Request::Properties(p) => p,
         Request::Focus => &[],

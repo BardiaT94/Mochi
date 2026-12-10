@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
+use crate::compat::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -366,7 +366,7 @@ fn filter_val(f: &Filter) -> Val {
 
 /// A path the portal hands over as a nul-terminated byte string.
 fn path_of(v: &Val) -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStrExt;
+    use crate::compat::ffi::OsStrExt;
     let Val::Bytes(b) = v else { return None };
     let b = b.strip_suffix(&[0]).unwrap_or(b);
     (!b.is_empty()).then(|| PathBuf::from(std::ffi::OsStr::from_bytes(b)))
@@ -655,7 +655,7 @@ impl Stop {
         self.stopped.store(true, Ordering::Relaxed);
         let pid = self.pid.load(Ordering::Relaxed);
         if pid != 0 {
-            unsafe { libc::kill(pid as i32, libc::SIGTERM) };
+            unsafe { crate::compat::sys::kill(pid as i32, crate::compat::sys::SIGTERM) };
         }
     }
 }
@@ -745,14 +745,16 @@ pub fn serve(bus: Bus, run: Arc<Run>) {
 /// A picker window for `p`: `maia --pick`, the request on its input, the answer on its
 /// output. It goes with the backend (a parent-death signal) and with Close.
 pub fn run_window(p: &Pick, stop: &Stop) -> Answer {
-    use std::os::unix::process::CommandExt;
+    #[cfg(target_os = "linux")]
+    use crate::compat::process::CommandExt;
     use std::process::{Command, Stdio};
     let Some(exe) = std::env::current_exe().ok().and_then(|e| picker_exe(&e)) else { return Answer::ended() };
     let mut cmd = Command::new(exe);
     cmd.arg("--pick").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+    #[cfg(target_os = "linux")]
     unsafe {
         cmd.pre_exec(|| {
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            libc::prctl(libc::PR_SET_PDEATHSIG, crate::compat::sys::SIGTERM);
             Ok(())
         });
     }

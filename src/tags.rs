@@ -42,16 +42,29 @@ pub fn parse(v: &str) -> Vec<String> {
     out
 }
 
+#[cfg(unix)]
 fn cpath(p: &Path) -> Option<std::ffi::CString> {
-    use std::os::unix::ffi::OsStrExt;
+    use crate::compat::ffi::OsStrExt;
     std::ffi::CString::new(p.as_os_str().as_bytes()).ok()
 }
 
 /// A file's tags (none when it has no attribute or its filesystem has none).
+/// Windows: no extended attributes to keep tags in yet.
+#[cfg(windows)]
+pub fn read(_p: &Path) -> Vec<String> {
+    vec![]
+}
+
+#[cfg(windows)]
+pub fn write(_p: &Path, _tags: &[String]) -> std::io::Result<()> {
+    Err(std::io::Error::other("Tags are not available on Windows yet"))
+}
+
+#[cfg(unix)]
 pub fn read(p: &Path) -> Vec<String> {
     let Some(c) = cpath(p) else { return vec![] };
     let mut buf = [0u8; 1024];
-    let n = unsafe { libc::getxattr(c.as_ptr(), ATTR.as_ptr().cast(), buf.as_mut_ptr().cast(), buf.len()) };
+    let n = unsafe { crate::compat::xattr::getxattr(c.as_ptr(), ATTR.as_ptr().cast(), buf.as_mut_ptr().cast(), buf.len()) };
     if n <= 0 {
         return vec![];
     }
@@ -59,14 +72,15 @@ pub fn read(p: &Path) -> Vec<String> {
 }
 
 /// Give `p` exactly these tags (no tags removes the attribute).
+#[cfg(unix)]
 pub fn write(p: &Path, tags: &[String]) -> std::io::Result<()> {
     let c = cpath(p).ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
     let r = if tags.is_empty() {
-        let r = unsafe { libc::removexattr(c.as_ptr(), ATTR.as_ptr().cast()) };
-        if r != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ENODATA) { 0 } else { r }
+        let r = unsafe { crate::compat::xattr::removexattr(c.as_ptr(), ATTR.as_ptr().cast()) };
+        if r != 0 && std::io::Error::last_os_error().raw_os_error() == Some(crate::compat::xattr::ENODATA) { 0 } else { r }
     } else {
         let v = tags.join(",");
-        unsafe { libc::setxattr(c.as_ptr(), ATTR.as_ptr().cast(), v.as_ptr().cast(), v.len(), 0) }
+        unsafe { crate::compat::xattr::setxattr(c.as_ptr(), ATTR.as_ptr().cast(), v.as_ptr().cast(), v.len(), 0) }
     };
     if r == 0 {
         set_cached(p, tags.to_vec());
@@ -265,7 +279,7 @@ pub fn sort_keys<'a>(paths: impl Iterator<Item = &'a Path>) -> Vec<Option<u64>> 
 /// of folders, and every tagged file met on the way is cached for the rows and the
 /// sidebar.
 pub fn search(root: &Path, tag: &str, found: &(dyn Fn(Vec<crate::fsx::Entry>) -> bool + Sync), cancel: &std::sync::atomic::AtomicBool, truncated: &std::sync::atomic::AtomicBool) {
-    use std::os::unix::fs::MetadataExt;
+    use crate::compat::fs::MetadataExt;
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
     let Ok(dev) = std::fs::metadata(root).map(|m| m.dev()) else { return };
     let rb = root.as_os_str().as_encoded_bytes();

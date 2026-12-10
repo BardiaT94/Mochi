@@ -56,7 +56,7 @@ impl Change {
 
 /// Apply `c` to `top` (and everything inside it when `deep`); what refused, and why.
 pub fn apply(top: &Path, c: &Change, deep: bool, gate: &crate::ops::Gate) -> Vec<(PathBuf, std::io::Error)> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use crate::compat::fs::{MetadataExt, PermissionsExt};
     let mut errs = vec![];
     let mut stack = vec![(top.to_path_buf(), false)];
     while let Some((p, inner)) = stack.pop() {
@@ -64,8 +64,9 @@ pub fn apply(top: &Path, c: &Change, deep: bool, gate: &crate::ops::Gate) -> Vec
             break;
         }
         let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
+        #[cfg(unix)]
         if c.owner.is_some() || c.group.is_some() {
-            let cp = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(p.as_os_str())).unwrap_or_default();
+            let cp = std::ffi::CString::new(crate::compat::ffi::OsStrExt::as_bytes(p.as_os_str())).unwrap_or_default();
             if unsafe { libc::lchown(cp.as_ptr(), c.owner.unwrap_or(u32::MAX), c.group.unwrap_or(u32::MAX)) } != 0 {
                 errs.push((p.clone(), std::io::Error::last_os_error()));
             }

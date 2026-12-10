@@ -43,7 +43,7 @@ pub fn path_from_uri(uri: &str) -> Option<PathBuf> {
         out.push(b[i]);
         i += 1;
     }
-    use std::os::unix::ffi::OsStringExt;
+    use crate::compat::ffi::OsStringExt;
     Some(PathBuf::from(std::ffi::OsString::from_vec(out)))
 }
 
@@ -169,7 +169,7 @@ pub fn has_failed(path: &Path, mtime: Option<SystemTime>) -> bool {
 
 /// Atomic, private (0600 file, 0700 folders) as the standard asks.
 fn write_png(dest: &Path, img: &Rgba, text: &[(&str, String)]) {
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    use crate::compat::fs::{DirBuilderExt, OpenOptionsExt};
     let Some(dir) = dest.parent() else { return };
     let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir);
     let tmp = dir.join(format!(".maia-{}-{}.png", std::process::id(), md5_hex(dest.as_os_str().as_encoded_bytes())));
@@ -292,8 +292,58 @@ pub fn thumbnailers() -> &'static [Thumbnailer] {
                 }
             }
         }
+        #[cfg(target_os = "macos")]
+        out.extend(quick_look());
         out
     })
+}
+
+/// macOS: Quick Look's thumbnails (what Finder shows) for the types Maia's own decoders
+/// don't draw, through `qlmanage`, which writes `<name>.png` into a folder: a small script
+/// in the cache folder hands that file over as a thumbnailer's output.
+#[cfg(target_os = "macos")]
+fn quick_look() -> Option<Thumbnailer> {
+    if !on_path("/usr/bin/qlmanage") {
+        return None;
+    }
+    let script = dirs::cache_dir()?.join(crate::mochi::DIR).join("quicklook-thumb.sh");
+    let body = "#!/bin/sh\n# Mochi: a Quick Look thumbnail as a thumbnailer makes one: SIZE INPUT OUTPUT.\nd=$(mktemp -d) || exit 1\n/usr/bin/qlmanage -t -s \"$1\" -o \"$d\" \"$2\" > /dev/null 2>&1\nf=$(ls \"$d\"/*.png 2> /dev/null | head -n 1)\nr=1\n[ -n \"$f\" ] && mv \"$f\" \"$3\" && r=0\nrm -rf \"$d\"\nexit $r\n";
+    if std::fs::read_to_string(&script).ok().as_deref() != Some(body) {
+        std::fs::create_dir_all(script.parent()?).ok()?;
+        std::fs::write(&script, body).ok()?;
+    }
+    let mimes = [
+        "application/pdf",
+        "application/postscript",
+        "application/epub+zip",
+        "video/mp4",
+        "video/quicktime",
+        "video/x-m4v",
+        "video/mpeg",
+        "video/3gpp",
+        "audio/mpeg",
+        "audio/mp4",
+        "audio/x-m4a",
+        "audio/flac",
+        "image/heic",
+        "image/heif",
+        "image/tiff",
+        "image/x-adobe-dng",
+        "image/x-canon-cr2",
+        "image/x-nikon-nef",
+        "image/vnd.adobe.photoshop",
+        "application/msword",
+        "application/vnd.ms-excel",
+        "application/vnd.ms-powerpoint",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "application/rtf",
+        "application/vnd.apple.pages",
+        "application/vnd.apple.numbers",
+        "application/vnd.apple.keynote",
+    ];
+    Some(Thumbnailer { exec: format!("/bin/sh {} %s %i %o", script.display()), mimes: mimes.map(String::from).to_vec() })
 }
 
 /// The thumbnailer for a MIME type (memoized: asked for every visible item each frame).
@@ -344,9 +394,9 @@ pub fn run_external(t: &Thumbnailer, path: &Path, size: u32, timeout: Duration) 
 
 /// A new name for a PNG another program writes, in a private folder of its own.
 pub fn scratch_png() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("maia-thumbs-{}", unsafe { libc::getuid() }));
+    let dir = std::env::temp_dir().join(format!("maia-thumbs-{}", unsafe { crate::compat::sys::getuid() }));
     {
-        use std::os::unix::fs::DirBuilderExt;
+        use crate::compat::fs::DirBuilderExt;
         let _ = std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir);
     }
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);

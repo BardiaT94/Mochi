@@ -337,8 +337,10 @@ pub fn answer_to(fd: i32) {
 /// Write the answer and close the pipe, once: as soon as it is chosen, so the app is not
 /// kept waiting while the window and its threads shut down.
 pub fn send_answer() {
+    #[cfg(unix)]
     use std::os::fd::FromRawFd as _;
     let fd = OUT.swap(-1, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(unix)]
     if fd >= 0 {
         write_answer(&mut unsafe { std::fs::File::from_raw_fd(fd) });
     }
@@ -914,6 +916,10 @@ fn menu(app: &mut App, ctx: &egui::Context, chip: Rect) {
 /// On X11, a picker stays above the app's window and is placed as its dialog
 /// (`x11:<hex XID>`). Wayland's parent handles need xdg-foreign on winit's own
 /// connection, which winit does not offer: there it is a window of its own.
+#[cfg(not(target_os = "linux"))]
+pub fn set_parent(_window: &winit::window::Window, _parent: &str) {}
+
+#[cfg(target_os = "linux")]
 pub fn set_parent(window: &winit::window::Window, parent: &str) {
     use winit::raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
     use x11rb::connection::Connection as _;

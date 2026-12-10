@@ -134,7 +134,7 @@ impl Scan {
 /// folders found, `.git`, other hidden folders (but for Python environments), links and
 /// other file systems.
 pub fn walk(root: &Path, stop: &AtomicBool, found: &mut dyn FnMut(Found)) {
-    use std::os::unix::fs::MetadataExt;
+    use crate::compat::fs::MetadataExt;
     let Ok(dev) = std::fs::metadata(root).map(|m| m.dev()) else { return };
     if crate::fsx::is_virtual_fs(root) {
         return;

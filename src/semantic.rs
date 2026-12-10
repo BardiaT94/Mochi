@@ -221,6 +221,7 @@ fn set(shared: &Mutex<Shared>, ctx: &egui::Context, phase: Phase) {
 /// then sleep until poked (or a few minutes pass) and look again.
 fn run(folders: Vec<PathBuf>, pictures: bool, shared: Arc<Mutex<Shared>>, stop: Arc<AtomicBool>, wake: Arc<(Mutex<bool>, std::sync::Condvar)>, ctx: egui::Context) {
     // The lowest priority Linux has: only runs when nothing else wants the CPU.
+    #[cfg(target_os = "linux")]
     unsafe {
         let p = libc::sched_param { sched_priority: 0 };
         libc::sched_setscheduler(0, libc::SCHED_IDLE, &p);
@@ -522,7 +523,7 @@ fn walk(dir: &Path, pictures: bool, out: &mut Vec<(PathBuf, i64, u64)>, stop: &A
                 if picture && m.len() < 6 << 10 {
                     continue;
                 }
-                use std::os::unix::fs::MetadataExt;
+                use crate::compat::fs::MetadataExt;
                 out.push((e.path(), m.mtime(), m.len()));
             }
         }
@@ -868,7 +869,7 @@ pub fn terms(query: &str) -> Vec<String> {
 const MAGIC: &[u8; 8] = b"MAIAMNG5";
 
 fn save(path: &Path, idx: &Index) -> std::io::Result<()> {
-    use std::os::unix::ffi::OsStrExt;
+    use crate::compat::ffi::OsStrExt;
     let mut b: Vec<u8> = Vec::with_capacity(idx.vecs.len() + idx.files.len() * 96);
     b.extend_from_slice(MAGIC);
     b.extend_from_slice(&(DIMS as u32).to_le_bytes());
@@ -898,7 +899,7 @@ fn save(path: &Path, idx: &Index) -> std::io::Result<()> {
 
 /// The saved index, or an empty one when there is none (or it is from another version).
 pub fn load(path: &Path) -> Index {
-    use std::os::unix::ffi::OsStrExt;
+    use crate::compat::ffi::OsStrExt;
     let Ok(b) = std::fs::read(path) else { return Index::default() };
     let mut at = 0usize;
     let mut take = |n: usize| -> Option<&[u8]> {

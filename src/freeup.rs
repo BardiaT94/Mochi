@@ -118,7 +118,7 @@ pub struct Found {
 
 fn writable(p: &Path) -> bool {
     let Ok(c) = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()) else { return false };
-    unsafe { libc::access(c.as_ptr(), libc::W_OK) == 0 }
+    unsafe { crate::compat::sys::access(c.as_ptr(), crate::compat::sys::W_OK) == 0 }
 }
 
 /// Where Free up's walks go from `root`: the home folder when `root` holds it (the rest of
@@ -139,7 +139,7 @@ fn info_name(name: &std::ffi::OsStr) -> std::ffi::OsString {
 }
 
 pub fn find(root: &Path, places: &Places, stop: &AtomicBool, found: &mut dyn FnMut(Found)) {
-    use std::os::unix::fs::MetadataExt;
+    use crate::compat::fs::MetadataExt;
     let Ok(dev) = std::fs::metadata(root).map(|m| m.dev()) else { return };
     let on_disk = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir() && m.dev() == dev);
     let here = |p: &Path| p.starts_with(root) && on_disk(p) && p.parent().is_some_and(writable);

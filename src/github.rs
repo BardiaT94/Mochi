@@ -284,7 +284,7 @@ pub(crate) fn cache_dir() -> PathBuf {
 /// Written readable by the user alone: private repositories' names are in it.
 fn keep(path: &Path, data: &[u8]) {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
+    use crate::compat::fs::OpenOptionsExt;
     if let Some(d) = path.parent() {
         let _ = std::fs::create_dir_all(d);
     }

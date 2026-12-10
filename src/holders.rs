@@ -30,7 +30,7 @@ pub struct Proc {
 
 impl Proc {
     pub fn mine(&self) -> bool {
-        self.uid == unsafe { libc::getuid() }
+        self.uid == unsafe { crate::compat::sys::getuid() }
     }
 }
 
@@ -198,7 +198,7 @@ fn signal(pid: u32, sig: i32) -> bool {
         }
         return false;
     }
-    unsafe { libc::kill(pid as i32, sig) == 0 }
+    unsafe { crate::compat::sys::kill(pid as i32, sig) == 0 }
 }
 
 /// Send `sig` to `p` unless its PID went to another process meanwhile, and wait up to
@@ -290,7 +290,7 @@ impl State {
                         procs.sort_by_key(|p| p.start);
                         // The user's own processes can all be read: a socket of theirs held by
                         // none of them is Maia's.
-                        if procs.is_empty() && port.uid == unsafe { libc::getuid() } {
+                        if procs.is_empty() && port.uid == unsafe { crate::compat::sys::getuid() } {
                             continue;
                         }
                         rows.push(Row { proc: procs.into_iter().next(), hold: None, port: Some(port) });
@@ -319,7 +319,7 @@ impl State {
         let (tx, rx) = mpsc::channel();
         let (q, ctx2) = (p.clone(), ctx.clone());
         let _ = std::thread::Builder::new().name("stop".into()).spawn(move || {
-            let gone = stop(&q, if force { libc::SIGKILL } else { libc::SIGTERM }, if force { Duration::from_secs(1) } else { GRACE });
+            let gone = stop(&q, if force { crate::compat::sys::SIGKILL } else { crate::compat::sys::SIGTERM }, if force { Duration::from_secs(1) } else { GRACE });
             let _ = tx.send(gone);
             ctx2.request_repaint();
         });

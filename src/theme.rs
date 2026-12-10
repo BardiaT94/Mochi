@@ -3396,7 +3396,9 @@ pub fn apply(ctx: &egui::Context, p: &Palette, font_size: f32, spacing: f32, ani
     // interpreter. Left at their defaults, a dialog's first frame took 50 ms and more.
     v.text_options.subpixel_binning = false;
     v.text_options.font_hinting = false;
-    ctx.set_visuals(v);
+    // For both of egui's themes: it follows the system's, and a light Windows left its own
+    // light tooltips and popups behind this palette's light text.
+    ctx.all_styles_mut(|s| s.visuals = v.clone());
     ctx.all_styles_mut(|s| {
         use egui::{FontId, TextStyle};
         s.text_styles = [
@@ -3448,20 +3450,27 @@ pub fn install_fonts(ctx: &egui::Context, family: &str, mono_family: &str) {
     const MONO: &[u8] = include_bytes!("../assets/fallback-mono.ttf");
     const SYMBOLS: &[u8] = include_bytes!("../assets/fallback-symbols.ttf");
     // The Nerd Font search (below) reads every font's character set: it runs meanwhile.
-    let nerd_list = || std::process::Command::new("fc-list").args(["--format=%{style[0]}|%{family[0]}|%{file}\n", NERD_CHARS]).output().ok();
+    // Windows and macOS have no fontconfig: their fonts come from the registry's list or
+    // the font folders' (`fc_match`).
+    let nerd_list = || if !cfg!(target_os = "linux") { None } else { std::process::Command::new("fc-list").args(["--format=%{style[0]}|%{family[0]}|%{file}\n", NERD_CHARS]).output().ok() };
     let nerd = std::thread::Builder::new().spawn(nerd_list).ok();
     // fontconfig's fallback order for sans-serif, with the languages each font covers:
     // one call, read meanwhile too.
-    let sorted_list = || std::process::Command::new("fc-match").args(["-s", "sans-serif", "--format=%{file}\t%{lang}\n"]).output().ok();
+    let sorted_list = || if !cfg!(target_os = "linux") { None } else { std::process::Command::new("fc-match").args(["-s", "sans-serif", "--format=%{file}\t%{lang}\n"]).output().ok() };
     let sorted = std::thread::Builder::new().spawn(sorted_list).ok();
     // System fonts are memory-mapped, not read: egui then uses the bytes in place (no
     // copy) and the kernel only pages in the glyph tables actually used, sharing them
     // with every other app (the CJK fallback alone is ~20 MB).
     let first = |paths: &[&str]| paths.iter().find_map(|p| map_font(std::path::Path::new(p)));
+    #[cfg(target_os = "linux")]
     let fc_match = |family: &str| -> Option<&'static [u8]> {
         let out = std::process::Command::new("fc-match").args(["--format=%{file}", family]).output().ok()?;
         map_font(std::path::Path::new(String::from_utf8_lossy(&out.stdout).trim()))
     };
+    #[cfg(windows)]
+    let fc_match = |family: &str| -> Option<&'static [u8]> { map_font(&crate::compat::win::font_file(family)?) };
+    #[cfg(target_os = "macos")]
+    let fc_match = |family: &str| -> Option<&'static [u8]> { map_font(&crate::compat::mac::font_file(family)?) };
     let mut fonts = FontDefinitions::empty();
     let mut prop: Vec<String> = vec![];
     let mut mono: Vec<String> = vec![];
@@ -3476,7 +3485,11 @@ pub fn install_fonts(ctx: &egui::Context, family: &str, mono_family: &str) {
     let named = if custom.is_some() { Some(family.trim().to_string()) } else { desktop_family.clone().or(Some("system-ui".into())) };
     // Follow the desktop's UI font: the GTK font setting, then
     // fontconfig's system-ui alias, then a list of common sans families.
+    #[cfg(target_os = "linux")]
     let desktop = desktop_family.and_then(|f| fc_match(&f)).or_else(|| fc_match("system-ui"));
+    // Windows and macOS: Exo 2, built in, in place of Segoe UI or San Francisco.
+    #[cfg(not(target_os = "linux"))]
+    let desktop: Option<&'static [u8]> = Some(include_bytes!("../assets/fonts/Exo2-VariableFont_wght.ttf"));
     let ui = custom.or(desktop).or_else(|| first(&[
         "/usr/share/fonts/inter/InterVariable.ttf",
         "/usr/share/fonts/inter/Inter-Regular.ttf",
@@ -3508,7 +3521,9 @@ pub fn install_fonts(ctx: &egui::Context, family: &str, mono_family: &str) {
         (s.as_ptr() != b.as_ptr()).then(|| FontData::from_static(s))
     });
     // Symbols (arrows, stars, blocks) from the system when available.
-    let symbols = first(&["/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]);
+    let symbols = first(&["/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"])
+        .or_else(|| if cfg!(windows) { fc_match("Segoe UI Symbol") } else { None })
+        .or_else(|| if cfg!(target_os = "macos") { first(&["/System/Library/Fonts/Apple Symbols.ttf"]) } else { None });
     if let Some(b) = symbols {
         add(&mut fonts, "symbols", b, &mut prop);
     }
@@ -3522,13 +3537,38 @@ pub fn install_fonts(ctx: &egui::Context, family: &str, mono_family: &str) {
     // The same file maps to the same bytes, so a font already in the list isn't added twice.
     let mut have: Vec<*const u8> = [ui, symbols].into_iter().flatten().map(|b| b.as_ptr()).collect();
     let text = sorted.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
-    for b in script_fonts(&text).into_iter().filter_map(|f| map_font(std::path::Path::new(f))) {
+    // Windows: the fonts it ships for the scripts Segoe UI lacks (Indic, Thai, Khmer,
+    // Burmese, Ethiopic, Tibetan, Georgian, Armenian are in these).
+    #[cfg(windows)]
+    let text = ["Nirmala UI", "Leelawadee UI", "Khmer UI", "Myanmar Text", "Ebrima", "Microsoft Himalaya", "Sylfaen"]
+        .iter()
+        .filter_map(|f| crate::compat::win::font_file(f))
+        .map(|p| format!("{}\tfa\n", p.display()))
+        .collect::<String>();
+    #[cfg(windows)]
+    let script_list: Vec<&str> = text.lines().filter_map(|l| l.split_once('\t')).map(|(f, _)| f).collect();
+    #[cfg(target_os = "linux")]
+    let script_list = script_fonts(&text);
+    // macOS: the fonts it ships for the scripts Exo 2 lacks (Indic, Thai, Hebrew,
+    // Armenian, Georgian, Ethiopic).
+    #[cfg(target_os = "macos")]
+    let _ = &text;
+    #[cfg(target_os = "macos")]
+    let script_list: Vec<String> = ["Kohinoor Devanagari", "Thonburi", "Arial Hebrew", "Mshtakan", "Noto Sans Georgian", "Kefa"]
+        .iter()
+        .filter_map(|f| crate::compat::mac::font_file(f))
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    #[cfg(target_os = "macos")]
+    let script_list: Vec<&str> = script_list.iter().map(|s| s.as_str()).collect();
+    for b in script_list.into_iter().filter_map(|f| map_font(std::path::Path::new(f))) {
         if !have.contains(&b.as_ptr()) {
             add(&mut fonts, &format!("script-{}", have.len()), b, &mut prop);
             have.push(b.as_ptr());
         }
     }
     let custom_mono = if mono_family.trim().is_empty() { None } else { fc_match(mono_family.trim()) };
+    #[cfg(target_os = "linux")]
     let sys_mono = custom_mono.or_else(|| first(&[
         "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
@@ -3538,12 +3578,21 @@ pub fn install_fonts(ctx: &egui::Context, family: &str, mono_family: &str) {
         "/usr/share/fonts/liberation/LiberationMono-Regular.ttf",
     ]))
     .or_else(|| fc_match("monospace"));
+    // Windows and macOS: Hurmit Nerd Font Mono, built in (its Nerd Font icons serve shell
+    // prompts too).
+    #[cfg(not(target_os = "linux"))]
+    let sys_mono = custom_mono.or(Some(include_bytes!("../assets/fonts/HurmitNerdFontMono-Regular.otf")));
     if let Some(b) = sys_mono {
         add(&mut fonts, "mono", b, &mut mono);
         prop.push("mono".into()); // box-drawing and arrows for proportional text too
     }
     // Mochi: Persian and Arabic names in Digi Hamishe, behind the UI and monospace fonts.
-    if let Some(b) = crate::mochi::persian_font().and_then(|p| map_font(&p)) {
+    let persian = crate::mochi::persian_font().and_then(|p| map_font(&p));
+    // Windows: Vazirmatn, built in, when Digi Hamishe isn't installed (Exo 2 has no
+    // Persian letters, and egui needs their joined forms, which Vazirmatn has).
+    #[cfg(not(target_os = "linux"))]
+    let persian = persian.or(Some(&include_bytes!("../assets/fonts/Vazirmatn-Regular.ttf")[..]));
+    if let Some(b) = persian {
         add(&mut fonts, "persian", b, &mut prop);
         mono.push("persian".into());
     }
@@ -3556,8 +3605,14 @@ pub fn install_fonts(ctx: &egui::Context, family: &str, mono_family: &str) {
     if let Some(b) = nerd.and_then(|o| pick_nerd_font(&String::from_utf8_lossy(&o.stdout)).and_then(|f| map_font(std::path::Path::new(f)))) {
         add(&mut fonts, "nerd", b, &mut mono);
     }
-    for p in ["/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"] {
-        if let Some(b) = map_font(std::path::Path::new(p)) {
+    #[cfg(windows)]
+    let cjk: Vec<std::path::PathBuf> = ["Microsoft YaHei", "Yu Gothic", "Malgun Gothic"].iter().filter_map(|f| crate::compat::win::font_file(f)).collect();
+    #[cfg(target_os = "macos")]
+    let cjk: Vec<std::path::PathBuf> = ["/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc", "/System/Library/Fonts/AppleSDGothicNeo.ttc"].map(std::path::PathBuf::from).to_vec();
+    #[cfg(target_os = "linux")]
+    let cjk: Vec<std::path::PathBuf> = ["/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"].map(std::path::PathBuf::from).to_vec();
+    for p in &cjk {
+        if let Some(b) = map_font(p) {
             add(&mut fonts, "cjk", b, &mut prop);
             break;
         }
@@ -3582,8 +3637,8 @@ pub fn install_fonts(ctx: &egui::Context, family: &str, mono_family: &str) {
     // Mochi: the terminal in Vazuntu Mono, which has Persian letters on the same grid as
     // its Latin ones; the monospace fonts behind it for what it lacks.
     let mut term = mono.clone();
-    // Built in for when it isn't installed (overlay/assets/, copied in by mochi.sh sync).
-    let vazuntu = crate::mochi::terminal_font().and_then(|p| map_font(&p)).unwrap_or(include_bytes!("../assets/VazuntuMono-Regular.ttf"));
+    // Built in for when it isn't installed.
+    let vazuntu = crate::mochi::terminal_font().and_then(|p| map_font(&p)).unwrap_or(include_bytes!("../assets/fonts/VazuntuMono-Regular.ttf"));
     fonts.font_data.insert("terminal".into(), FontData::from_static(vazuntu).into());
     term.insert(0, "terminal".into());
     fonts.families.insert(FontFamily::Name("terminal".into()), term);
@@ -3594,10 +3649,12 @@ pub fn install_fonts(ctx: &egui::Context, family: &str, mono_family: &str) {
 /// Languages whose script an interface font often lacks, one for each script: Persian
 /// (its letters are Arabic's and four more), Urdu, Hebrew, the Indic scripts, Thai, Lao,
 /// Khmer, Burmese, Georgian, Armenian, Ethiopic and Tibetan.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 const SCRIPT_LANGS: [&str; 20] = ["fa", "ur", "he", "hi", "bn", "pa", "gu", "ta", "te", "kn", "ml", "si", "th", "lo", "km", "my", "ka", "hy", "am", "bo"];
 
 /// From fontconfig's sorted fallback list (`file<TAB>lang|lang|...` lines), the first font
 /// for each of `SCRIPT_LANGS`, in the list's order and each file once.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub fn script_fonts(sorted: &str) -> Vec<&str> {
     let fonts: Vec<(&str, &str)> = sorted.lines().filter_map(|l| l.split_once('\t')).collect();
     let mut out: Vec<&str> = vec![];
@@ -3974,9 +4031,21 @@ fn desktop_font_family() -> Option<String> {
     (!fam.is_empty()).then_some(fam)
 }
 
+/// The file starts as a TrueType, OpenType or collection font does: a tool that answers
+/// with something else (a program, a folder) must not reach the font parser, which panics.
+fn is_font_file(f: &std::fs::File) -> bool {
+    use std::io::{Read as _, Seek as _};
+    let mut magic = [0u8; 4];
+    let mut r = f;
+    let ok = r.read_exact(&mut magic).is_ok() && matches!(&magic, [0, 1, 0, 0] | b"OTTO" | b"true" | b"ttcf");
+    let _ = r.rewind();
+    ok
+}
+
 /// Read-only shared mapping of a font file, kept for the life of the process (and reused
 /// if the same file is requested again, e.g. after a font option change).
 fn map_font(path: &std::path::Path) -> Option<&'static [u8]> {
+    #[cfg(unix)]
     use std::os::fd::AsRawFd;
     static MAPS: std::sync::Mutex<Vec<(std::path::PathBuf, usize, usize)>> = std::sync::Mutex::new(Vec::new());
     let canon = std::fs::canonicalize(path).ok()?;
@@ -3986,13 +4055,26 @@ fn map_font(path: &std::path::Path) -> Option<&'static [u8]> {
     }
     let f = std::fs::File::open(&canon).ok()?;
     let len = f.metadata().ok()?.len() as usize;
-    if len < 12 {
+    if len < 12 || !is_font_file(&f) {
         return None;
     }
+    #[cfg(unix)]
     let ptr = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ, libc::MAP_SHARED, f.as_raw_fd(), 0) };
+    #[cfg(unix)]
     if ptr == libc::MAP_FAILED {
         return None;
     }
+    // Windows: read once into memory that is never freed, like the mapping it stands for.
+    #[cfg(windows)]
+    let ptr = {
+        use std::io::Read as _;
+        let mut v = Vec::with_capacity(len);
+        (&f).take(len as u64).read_to_end(&mut v).ok()?;
+        if v.len() != len {
+            return None;
+        }
+        Box::leak(v.into_boxed_slice()).as_ptr()
+    };
     maps.push((canon, ptr as usize, len));
     Some(unsafe { std::slice::from_raw_parts(ptr as *const u8, len) })
 }

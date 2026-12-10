@@ -3,7 +3,7 @@
 //! log scrolls anywhere at once; anything that isn't text is shown as hex.
 
 use std::fs::File;
-use std::os::unix::fs::FileExt;
+use crate::compat::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};

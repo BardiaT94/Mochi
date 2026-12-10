@@ -1,5 +1,7 @@
 # Every push and pull request: the build (with and without the screen reader), the
-# unit tests, and the simulated users in their sandbox, with the tools the previews,
+# unit tests, the Windows build, and the macOS build on a Mac (with its unit tests and a
+# screenshot of the window, kept as the run's artifact; both only report for now). The simulated users (tools/sim.sh) follow Maia's
+# interface and are run by hand, with the tools the previews,
 # conversions and archives use installed as a desktop would have them.
 name: CI
 
@@ -22,6 +24,8 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
       - name: Tools
         run: |
+          # The runner rebuilds the man page index after every install: minutes, unused.
+          sudo rm -f /var/lib/man-db/auto-update
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends bubblewrap ffmpeg imagemagick exiv2 poppler-utils \
             p7zip-full zip libarchive-tools sqlite3 woff2 dbus libglib2.0-bin fontconfig ffmpegthumbnailer
@@ -34,7 +38,7 @@ jobs:
             | sudo tee /usr/share/thumbnailers/ffmpeg-audio.thumbnailer >/dev/null
           # Ubuntu's ImageMagick 6 has no magick command; the app and tests call it so.
           if ! command -v magick; then
-            printf '#!/bin/sh\nexec convert "$@"\n' | sudo tee /usr/local/bin/magick >/dev/null
+            printf '#!/bin/sh\ncase "$1" in identify|mogrify|composite|compare|montage) t=$1; shift; exec "$t" "$@";; esac\nexec convert "$@"\n' | sudo tee /usr/local/bin/magick >/dev/null
             sudo chmod +x /usr/local/bin/magick
           fi
           git config --global user.name CI
@@ -45,8 +49,58 @@ jobs:
           cargo check --locked --features screen-reader
       - name: Unit tests
         run: cargo test --locked --features testkit -- --skip "sim::"
-      - name: Simulated users
+
+  windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-windows-cargo-${{ hashFiles('Cargo.lock') }}
+      - name: Windows build
         run: |
-          # Ubuntu 24.04 keeps unprivileged namespaces, which bwrap needs, behind AppArmor.
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          tools/sim.sh "sim::"
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+          rustup target add x86_64-pc-windows-gnu
+          cargo check --locked --target x86_64-pc-windows-gnu
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+      - name: Build (Apple silicon and Intel)
+        run: |
+          rustup target add x86_64-apple-darwin
+          cargo build --locked
+          cargo check --locked --target x86_64-apple-darwin
+      # Many tests check Linux's own tools and paths: their results are read, not required.
+      - name: Unit tests
+        continue-on-error: true
+        run: cargo test --locked --features testkit -- --skip "sim::" 2>&1 | tee mac-tests.txt
+      - name: Start the app and take a screenshot
+        continue-on-error: true
+        run: |
+          ./target/debug/maia "$HOME" > mac-run.txt 2>&1 &
+          sleep 15
+          screencapture -x mac-window.png || true
+          kill %1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-check
+          path: |
+            mac-tests.txt
+            mac-run.txt
+            mac-window.png

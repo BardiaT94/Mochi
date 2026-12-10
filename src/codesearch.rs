@@ -221,7 +221,7 @@ fn memmem_all(hay: &[u8], needle: &[u8], out: &mut Vec<(usize, usize)>) {
     while at + needle.len() <= hay.len() {
         let rest = &hay[at..];
         // SAFETY: both slices are valid for their lengths; the result is inside `rest`.
-        let p = unsafe { libc::memmem(rest.as_ptr().cast(), rest.len(), needle.as_ptr().cast(), needle.len()) };
+        let p = unsafe { crate::compat::sys::memmem(rest.as_ptr().cast(), rest.len(), needle.as_ptr().cast(), needle.len()) };
         if p.is_null() {
             return;
         }
@@ -237,7 +237,7 @@ fn memmem_all_first(hay: &[u8], needle: &[u8]) -> bool {
         return false;
     }
     // SAFETY: both slices are valid for their lengths.
-    !unsafe { libc::memmem(hay.as_ptr().cast(), hay.len(), needle.as_ptr().cast(), needle.len()) }.is_null()
+    !unsafe { crate::compat::sys::memmem(hay.as_ptr().cast(), hay.len(), needle.as_ptr().cast(), needle.len()) }.is_null()
 }
 
 impl Matcher {
@@ -731,9 +731,9 @@ fn make_hit(text: &str, line: u32, ls: usize, le: usize, spans: &[(usize, usize)
 #[allow(clippy::too_many_arguments)]
 fn search_file(path: &Path, m: &Matcher, also: Option<&Matcher>, todo: bool, all: bool, limit: usize, buf: &mut Vec<u8>, low: &mut Vec<u8>, spans: &mut Vec<(usize, usize)>) -> Option<(Vec<Hit>, usize, bool, [u32; 4])> {
     use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
+    use crate::compat::fs::OpenOptionsExt;
     // Non-blocking open: a FIFO that slipped through must not hang a worker.
-    let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(path).ok()?;
+    let f = std::fs::OpenOptions::new().read(true).custom_flags(crate::compat::sys::O_NONBLOCK).open(path).ok()?;
     let md = f.metadata().ok()?;
     if !md.is_file() || md.len() > MAX_BYTES || md.len() == 0 {
         return None;
@@ -925,7 +925,7 @@ fn run(root: &Path, m: &Matcher, also: Option<&Matcher>, filter: &FileFilter, to
 /// Every file under `root` that the filter takes and the ignore files leave in, handed to
 /// the readers in path order. Links are not followed and other file systems not entered.
 fn walk(root: &Path, filter: &FileFilter, all: bool, tx: &mpsc::SyncSender<(u64, PathBuf, String)>, sh: &Shared) {
-    use std::os::unix::fs::MetadataExt;
+    use crate::compat::fs::MetadataExt;
     let Ok(dev) = std::fs::metadata(root).map(|m| m.dev()) else { return };
     let repo = crate::project::git_root(root);
     let above = if all { None } else { ignores_above(root, repo.as_deref()) };

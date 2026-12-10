@@ -29,7 +29,7 @@ pub fn single(archive: &Path) -> bool {
 
 /// A command that writes `archive`'s one file, decompressed, to its output.
 fn cat(archive: &Path) -> Result<Command, String> {
-    if crate::media::have("bsdcat") {
+    if cfg!(windows) || crate::media::have("bsdcat") {
         let mut c = tool("bsdcat");
         c.arg("--").arg(archive);
         return Ok(c);
@@ -48,7 +48,7 @@ fn list_single(archive: &Path) -> Result<Vec<Item>, String> {
     let meta = std::fs::metadata(archive).map_err(|e| e.to_string())?;
     let gz = archive.to_string_lossy().to_lowercase().ends_with(".gz");
     let size = if gz && meta.len() >= 18 {
-        use std::os::unix::fs::FileExt;
+        use crate::compat::fs::FileExt;
         let mut b = [0u8; 4];
         std::fs::File::open(archive).and_then(|f| f.read_exact_at(&mut b, meta.len() - 4)).map_err(|e| e.to_string())?;
         u32::from_le_bytes(b) as u64
@@ -106,7 +106,8 @@ pub fn available() -> bool {
     if GONE.with(|g| g.get()) {
         return false;
     }
-    crate::media::have("bsdtar")
+    // Windows: built in (win/ziptool.rs). macOS: its tar is bsdtar.
+    cfg!(windows) || crate::media::have("bsdtar") || (cfg!(target_os = "macos") && crate::media::have("tar"))
 }
 
 #[cfg(test)]
@@ -163,13 +164,32 @@ fn seven_kind(archive: &Path) -> bool {
 }
 
 pub(crate) fn tool(name: &str) -> Command {
+    // Windows: bsdtar and bsdcat are this program (win/ziptool.rs), with no window.
+    #[cfg(windows)]
+    if name == "bsdtar" || name == "bsdcat" {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new(std::env::current_exe().unwrap_or_else(|_| PathBuf::from("mochi.exe")));
+        c.arg(format!("--{name}")).creation_flags(0x0800_0000);
+        return c;
+    }
+    // macOS ships bsdtar as its tar (Homebrew's libarchive, when on PATH, is newer).
+    let name = if cfg!(target_os = "macos") && name == "bsdtar" && !crate::media::have("bsdtar") { "tar" } else { name };
     let mut c = Command::new(name);
+    #[cfg(target_os = "linux")]
     unsafe {
-        use std::os::unix::process::CommandExt;
+        use crate::compat::process::CommandExt;
         c.pre_exec(|| {
             // No controlling terminal: a password prompt reads the pipe, never a tty.
             libc::setsid();
-            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            libc::prctl(libc::PR_SET_PDEATHSIG, crate::compat::sys::SIGKILL);
+            Ok(())
+        });
+    }
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use crate::compat::process::CommandExt;
+        c.pre_exec(|| {
+            libc::setsid();
             Ok(())
         });
     }
@@ -284,21 +304,21 @@ fn when(month: &str, day: &str, t: &str, now: SystemTime) -> Option<SystemTime> 
     let day: i32 = day.parse().ok()?;
     let now_secs = now.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs() as i64;
     let local = |year: i32, hh: i32, mm: i32| -> Option<i64> {
-        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        let mut tm: crate::compat::time::tm = unsafe { std::mem::zeroed() };
         tm.tm_year = year - 1900;
         tm.tm_mon = m;
         tm.tm_mday = day;
         tm.tm_hour = hh;
         tm.tm_min = mm;
         tm.tm_isdst = -1;
-        let s = unsafe { libc::mktime(&mut tm) };
+        let s = unsafe { crate::compat::time::mktime(&mut tm) };
         (s != -1).then_some(s)
     };
     let secs = if let Some((hh, mm)) = t.split_once(':') {
         let (hh, mm) = (hh.parse().ok()?, mm.parse().ok()?);
-        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-        let t0 = now_secs as libc::time_t;
-        unsafe { libc::localtime_r(&t0, &mut tm) };
+        let mut tm: crate::compat::time::tm = unsafe { std::mem::zeroed() };
+        let t0 = now_secs as crate::compat::time::time_t;
+        unsafe { crate::compat::time::localtime_r(&t0, &mut tm) };
         let this = local(tm.tm_year + 1900, hh, mm)?;
         if this > now_secs + 86_400 { local(tm.tm_year + 1899, hh, mm)? } else { this }
     } else {

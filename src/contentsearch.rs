@@ -169,9 +169,9 @@ fn start(q: &str, root: PathBuf, dirs: Vec<PathBuf>, flat: bool, hidden: bool, c
 /// The first line of `p` containing `needle` (already lowercase), or None for no match, a
 /// binary file (a NUL byte in the first 8 KB) or anything that can't be read.
 pub fn find(p: &Path, needle: &str, buf: &mut [u8], cancel: &AtomicBool) -> Option<String> {
-    use std::os::unix::fs::OpenOptionsExt;
+    use crate::compat::fs::OpenOptionsExt;
     // Non-blocking open: a FIFO that slipped through must not hang a worker.
-    let mut f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(p).ok()?;
+    let mut f = std::fs::OpenOptions::new().read(true).custom_flags(crate::compat::sys::O_NONBLOCK).open(p).ok()?;
     if !f.metadata().ok()?.is_file() {
         return None;
     }

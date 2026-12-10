@@ -612,7 +612,7 @@ impl Drop for Feed {
         let mut p = self.lock();
         p.closed = true;
         if p.pid != 0 {
-            unsafe { libc::kill(p.pid as i32, libc::SIGKILL) };
+            unsafe { crate::compat::sys::kill(p.pid as i32, crate::compat::sys::SIGKILL) };
         }
         drop(p);
         self.0.1.notify_one();

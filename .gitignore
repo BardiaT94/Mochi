@@ -10,16 +10,28 @@
 !/build-dist.sh
 # Mochi: its own version number.
 !/MOCHI_VERSION
+# Windows port.
+!/build.rs
+!/WINDOWS.md
+!/MACOS.md
 
 !/src/
 /src/**
 !/src/*.rs
+!/src/win/
+!/src/win/*.rs
+!/src/mac/
+!/src/mac/*.rs
 
 !/assets/
 /assets/**
 !/assets/*.ttf
 !/assets/*.txt
 !/assets/*.svg
+!/assets/mochi.ico
+!/assets/mochi.icns
+!/assets/fonts/
+!/assets/fonts/*
 # The app icon: a blur the SVG renderer cannot draw.
 !/assets/maia.png
 # The tour's films: built into the binary, made by tools/tour-media.sh.
@@ -35,6 +47,11 @@
 !/tools/tour-media.sh
 !/tools/package.sh
 !/tools/labels.sh
+!/tools/win-build.sh
+!/tools/winget.sh
+!/tools/MESA-LICENSE.txt
+!/tools/mac-app.sh
+!/tools/mac-icns.py
 
 # Crates carried with a change of ours, patched in from Cargo.toml (each says why).
 !/vendor/
@@ -49,6 +66,10 @@
 /packaging/**
 !/packaging/*.desktop
 !/packaging/*.metainfo.xml
+!/packaging/windows/
+!/packaging/windows/mochi.nsi
+!/packaging/macos/
+!/packaging/macos/Info.plist
 
 # The workflows, by name, and the issue forms.
 !/.github/

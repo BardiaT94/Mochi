@@ -184,7 +184,7 @@ pub fn kind(archive: &Path) -> Result<Kind, String> {
 /// `kind`, and that the archive and its folder can be written.
 fn writable(archive: &Path) -> Result<Kind, String> {
     let k = kind(archive)?;
-    let ok = |p: &Path| std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(p.as_os_str())).is_ok_and(|c| unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0);
+    let ok = |p: &Path| std::ffi::CString::new(crate::compat::ffi::OsStrExt::as_bytes(p.as_os_str())).is_ok_and(|c| unsafe { crate::compat::sys::access(c.as_ptr(), crate::compat::sys::W_OK) } == 0);
     let name = name_of(archive);
     if !ok(archive.parent().unwrap_or(Path::new("/"))) {
         return Err(format!("“{name}” is in a folder you can't change"));
@@ -208,7 +208,7 @@ pub enum Lock {
 /// A zip's lock, read from its central directory: (any entry locked, with AES, the
 /// smallest locked file to try a password on).
 pub fn zip_lock(path: &Path) -> Option<(bool, bool, Option<String>)> {
-    use std::os::unix::fs::FileExt;
+    use crate::compat::fs::FileExt;
     let f = std::fs::File::open(path).ok()?;
     let len = f.metadata().ok()?.len();
     let n = len.min(65_557 + 20) as usize;
@@ -318,7 +318,25 @@ fn unprompted(s: &str) -> String {
 pub const CANCELLED: &str = "Cancelled";
 
 /// Bytes a process has read so far, all its threads together.
-fn read_so_far(pid: libc::pid_t) -> Option<u64> {
+#[cfg(windows)]
+fn read_so_far(pid: crate::compat::sys::pid_t) -> Option<u64> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{GetProcessIoCounters, IO_COUNTERS, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid as u32);
+        if h.is_null() {
+            return None;
+        }
+        let mut io: IO_COUNTERS = std::mem::zeroed();
+        let ok = GetProcessIoCounters(h, &mut io) != 0;
+        CloseHandle(h);
+        ok.then_some(io.ReadTransferCount)
+    }
+}
+
+/// Bytes a process has read so far, all its threads together.
+#[cfg(unix)]
+fn read_so_far(pid: crate::compat::sys::pid_t) -> Option<u64> {
     let s = std::fs::read_to_string(format!("/proc/{pid}/io")).ok()?;
     s.lines().find_map(|l| l.strip_prefix("rchar: "))?.trim().parse().ok()
 }
@@ -336,7 +354,7 @@ pub(crate) fn watch(mut c: Command, feed: Option<String>, p: &Mutex<Progress>, g
             let _ = i.write_all(f.as_bytes());
         }
     }
-    let pid = child.id() as libc::pid_t;
+    let pid = child.id() as crate::compat::sys::pid_t;
     let err = child.stderr.take();
     std::thread::scope(|sc| {
         let said = sc.spawn(|| {
@@ -382,14 +400,14 @@ pub(crate) fn watch(mut c: Command, feed: Option<String>, p: &Mutex<Progress>, g
                 Err(e) => break Err(e.to_string()),
             }
             if gate.cancelled() {
-                unsafe { libc::kill(-pid, libc::SIGKILL) };
+                unsafe { crate::compat::sys::kill(-pid, crate::compat::sys::SIGKILL) };
                 let _ = child.kill();
                 let _ = child.wait();
                 break Err(CANCELLED.to_string());
             }
             if gate.paused() != stopped {
                 stopped = !stopped;
-                unsafe { libc::kill(-pid, if stopped { libc::SIGSTOP } else { libc::SIGCONT }) };
+                unsafe { crate::compat::sys::kill(-pid, if stopped { crate::compat::sys::SIGSTOP } else { crate::compat::sys::SIGCONT }) };
             }
             if let Some(n) = read_so_far(pid) {
                 let mut g = lock();
@@ -428,7 +446,7 @@ fn link_tree(src: &Path, dst: &Path, merge: bool) -> std::io::Result<()> {
         crate::ops::remove_tree(dst)?;
     }
     if m.file_type().is_symlink() {
-        std::os::unix::fs::symlink(std::fs::read_link(src)?, dst)
+        crate::compat::fs::symlink(std::fs::read_link(src)?, dst)
     } else if m.is_dir() {
         if !(merge && dst.is_dir()) {
             std::fs::create_dir(dst)?;
@@ -454,7 +472,7 @@ fn clear(dir: &Path) {
     if std::fs::remove_dir_all(dir).is_ok() || !dir.exists() {
         return;
     }
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700));

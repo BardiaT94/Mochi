@@ -121,7 +121,7 @@ pub fn convert(tools: &Tools, prog: &str, src: &Path, size: u64, mtime: Option<S
 /// Run `c` in a process group of its own and wait for it. LibreOffice starts its real
 /// worker as a child of the program run, so a timeout or `stop` kills the whole group.
 fn run_group(mut c: std::process::Command, timeout: Duration, stop: &dyn Fn() -> bool) -> Result<(), String> {
-    use std::os::unix::process::CommandExt;
+    use crate::compat::process::CommandExt;
     c.process_group(0);
     let mut child = c.spawn().map_err(|e| e.to_string())?;
     let t0 = Instant::now();
@@ -131,7 +131,7 @@ fn run_group(mut c: std::process::Command, timeout: Duration, stop: &dyn Fn() ->
             Ok(Some(_)) => return Err("Can't preview this document".into()),
             Ok(None) if t0.elapsed() < timeout && !stop() => std::thread::sleep(Duration::from_millis(20)),
             _ => {
-                unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+                unsafe { crate::compat::sys::kill(-(child.id() as i32), crate::compat::sys::SIGKILL) };
                 let _ = child.wait();
                 return Err(if stop() { String::new() } else { "LibreOffice took too long to read this document".into() });
             }

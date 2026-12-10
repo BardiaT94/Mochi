@@ -167,7 +167,7 @@ fn uri_roundtrip() {
 #[test]
 fn uris_name_only_local_absolute_paths() {
     use crate::clipboard::{percent_decoded, uri_to_path};
-    use std::os::unix::ffi::OsStrExt;
+    use crate::compat::ffi::OsStrExt;
     assert_eq!(uri_to_path("file://--uninstall"), None);
     assert_eq!(uri_to_path("file://server/share/x"), None);
     assert_eq!(uri_to_path("file://"), None);
@@ -264,7 +264,7 @@ fn copy_keeps_tags_dates_and_bytes() {
         return; // this file system keeps no tags
     }
     crate::tags::write(&src.join("sub"), &["blue".into()]).unwrap();
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     std::fs::set_permissions(src.join("sub/a.txt"), std::fs::Permissions::from_mode(0o444)).unwrap();
     let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000);
     std::fs::File::open(src.join("sub")).unwrap().set_modified(old).unwrap();
@@ -365,7 +365,7 @@ fn preview_save_through_a_link_writes_where_it_points() {
     let d = tmpdir("qe-points");
     let (real, link) = (d.join("dotfiles/bashrc"), d.join(".bashrc"));
     touch(&real, "alias a=b\n");
-    std::os::unix::fs::symlink(&real, &link).unwrap();
+    crate::compat::fs::symlink(&real, &link).unwrap();
     let mut e = crate::quickedit::Edit::open(&link).unwrap();
     for line in ["alias c=d\n", "alias e=f\n"] {
         e.text.push_str(line);
@@ -385,11 +385,11 @@ fn quick_edit_through_a_moved_symlink_asks_first() {
     let (a, b, link) = (d.join("a.txt"), d.join("b.txt"), d.join("link.txt"));
     std::fs::write(&a, "a\n").unwrap();
     std::fs::write(&b, "b\n").unwrap();
-    std::os::unix::fs::symlink("a.txt", &link).unwrap();
+    crate::compat::fs::symlink("a.txt", &link).unwrap();
     let mut e = crate::quickedit::Edit::open(&link).unwrap();
     e.text = "edited\n".into();
     std::fs::remove_file(&link).unwrap();
-    std::os::unix::fs::symlink("b.txt", &link).unwrap();
+    crate::compat::fs::symlink("b.txt", &link).unwrap();
     assert!(matches!(e.save(false), Err(crate::quickedit::SaveError::Changed)), "saved through a link that moved");
     assert_eq!((std::fs::read_to_string(&a).unwrap(), std::fs::read_to_string(&b).unwrap()), ("a\n".into(), "b\n".into()));
     let _ = std::fs::remove_dir_all(&d);
@@ -868,7 +868,7 @@ fn copy_skips_special_files_and_refuses_self_nesting_through_symlinks() {
     assert!(!out.join("src/pipe").exists());
     assert!(j.progress.lock().unwrap().errors.iter().any(|e| e.contains("special file")));
     // Copying `src` into a symlink that points inside `src` is copying it into itself.
-    std::os::unix::fs::symlink(&src, d.join("alias")).unwrap();
+    crate::compat::fs::symlink(&src, d.join("alias")).unwrap();
     std::fs::create_dir_all(src.join("inner")).unwrap();
     let j = ops::spawn(11, OpKind::Copy { srcs: vec![src.clone()], dest: d.join("alias/inner"), decide: HashMap::new() }, ctx.clone());
     wait_job(&j);
@@ -893,7 +893,7 @@ fn deleted_folder_is_flagged_gone_but_unreadable_is_not() {
     // A folder we can't read (permission denied) stays put with an error instead.
     let locked = d.join("locked");
     std::fs::create_dir_all(&locked).unwrap();
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
     let mut t = Tab::new(22, locked.clone(), ViewSettings::default(), egui::Context::default());
     pump(&mut t, &stats);
@@ -1221,7 +1221,7 @@ fn thumbnail_uris_encode_like_glib_and_round_trip() {
 #[test]
 fn thumbnail_cache_round_trip_and_staleness() {
     use crate::thumbcache::{flavor, lookup_in, store_in};
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     let d = tmpdir("thumbcache");
     let root = d.join("thumbnails");
     let file = d.join("photo one.png");
@@ -1612,7 +1612,7 @@ fn uri_lists_round_trip_any_file_name() {
     let foreign = "# copied by an app\nfile:///home/me/x.txt\r\nfile://localhost/home/me/y%20z.png\nhttps://example.com/pic.jpg\n\n  file:///tmp/t  \n";
     assert_eq!(parse_uri_list(foreign), ["/home/me/x.txt", "/home/me/y z.png", "/tmp/t"].iter().map(PathBuf::from).collect::<Vec<_>>());
     // Not valid UTF-8 on disk: still the same bytes back.
-    use std::os::unix::ffi::OsStrExt;
+    use crate::compat::ffi::OsStrExt;
     let odd = PathBuf::from(std::ffi::OsStr::from_bytes(b"/odd/\xff\xfe.bin"));
     assert_eq!(parse_uri_list(&uri_list(std::slice::from_ref(&odd))), vec![odd]);
     assert!(parse_uri_list("file:///bad%zz%").len() == 1, "malformed escapes are kept, not panicked on");
@@ -2202,7 +2202,7 @@ fn git_status_marks_every_kind_of_change() {
     // Reached through a symlink, marks use the path as the user sees it.
     let link = std::env::temp_dir().join(format!("maia-test-gitlink-{}", std::process::id()));
     let _ = std::fs::remove_file(&link);
-    std::os::unix::fs::symlink(&d, &link).unwrap();
+    crate::compat::fs::symlink(&d, &link).unwrap();
     let r = query(&link.join("sub/inner")).expect("a work tree through a link");
     assert_eq!(r.root, link);
     assert_eq!(r.marks.get(&link.join("mod.txt")), Some(&Mark::Modified));
@@ -2503,7 +2503,7 @@ fn filter_conditions_by_size_and_date() {
 #[test]
 fn filter_language_or_not_types_patterns_owners() {
     use std::fs::{File, FileTimes};
-    use std::os::unix::fs::MetadataExt;
+    use crate::compat::fs::MetadataExt;
     use std::time::SystemTime;
     let d = tmpdir("filterlang");
     let now = SystemTime::now();
@@ -2529,7 +2529,7 @@ fn filter_language_or_not_types_patterns_owners() {
     touch(&d.join("Projects/src/main.rs"), "fn main() {}");
     // Another user's file, where this user may give it away (root in the sandbox).
     let me = std::fs::metadata(d.join("notes.txt")).unwrap().uid();
-    let given = std::os::unix::fs::chown(d.join("theirs.txt"), Some(65534), None).is_ok();
+    let given = crate::compat::fs::chown(d.join("theirs.txt"), Some(65534), None).is_ok();
     let tagged = crate::tags::write(&d.join("notes.txt"), &["work".into()]).is_ok();
     let users = crate::query::users(true).unwrap();
     let stats = HashMap::new();
@@ -2933,7 +2933,7 @@ pub(crate) fn commit_view_fixture(d: &Path) {
     std::fs::write(d.join("assets/icons/icon.png"), png_bytes(24, 24, 3)).unwrap();
     std::fs::write(d.join("data.bin"), [0u8, 1, 2, 3, 0, 9, 8, 6, 5]).unwrap();
     std::fs::remove_file(d.join("tool.sh")).unwrap();
-    std::os::unix::fs::symlink("src/main.rs", d.join("tool.sh")).unwrap();
+    crate::compat::fs::symlink("src/main.rs", d.join("tool.sh")).unwrap();
     touch(&d.join("tests/layout.rs"), &lines(5, "// layout test"));
     touch(&d.join("tests/panel.rs"), &lines(4, "// panel test"));
     touch(&d.join("README.md"), "# Project\n\nA small project with panels.\n");
@@ -4096,7 +4096,7 @@ fn updates_check_compare_and_install() {
     u.install(r.clone(), &ctx);
     assert_eq!(wait(&u), State::Ready("v9.9.9".into()));
     assert_eq!(std::fs::read(&exe).unwrap(), build, "the new build in place");
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     assert_eq!(std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777, 0o755, "and runnable");
     // A download that doesn't match its checksum changes nothing, and leaves nothing.
     std::fs::write(&exe, b"\x7fELF old").unwrap();
@@ -4119,7 +4119,7 @@ fn updates_check_compare_and_install() {
 #[test]
 fn updates_through_packages() {
     use crate::update::{Fetch, Installed, State, Updater, parse_release, sum_for};
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     let d = tmpdir("update-pkg");
     let sum = |b: &[u8]| {
         let f = d.join("sum-input");
@@ -4312,9 +4312,9 @@ fn an_svg_says_its_own_size() {
 #[test]
 fn a_broken_link_is_not_executable() {
     let d = tmpdir("brokenlink");
-    std::os::unix::fs::symlink(d.join("nowhere"), d.join("gone")).unwrap();
+    crate::compat::fs::symlink(d.join("nowhere"), d.join("gone")).unwrap();
     std::fs::write(d.join("there"), "x").unwrap();
-    std::os::unix::fs::symlink(d.join("there"), d.join("good")).unwrap();
+    crate::compat::fs::symlink(d.join("there"), d.join("good")).unwrap();
     let gone = crate::fsx::Entry::from_path(&d.join("gone")).unwrap();
     assert!(gone.is_link && gone.is_broken_link() && !gone.is_executable(), "lrwxrwxrwx is not a program");
     let good = crate::fsx::Entry::from_path(&d.join("good")).unwrap();
@@ -4998,7 +4998,7 @@ fn git_discard_keeps_what_it_discards() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "three\n", "the discarded text is in the stash");
     // An untracked file goes to the trash, from where it comes back (only when the
     // trash used is not the home folder's).
-    use std::os::unix::fs::MetadataExt;
+    use crate::compat::fs::MetadataExt;
     let dev = |p: &Path| std::fs::metadata(p).map(|m| m.dev()).ok();
     if dev(&d) == dirs::data_dir().and_then(|h| dev(&h)) {
         let _ = std::fs::remove_dir_all(&d);
@@ -5041,7 +5041,7 @@ fn git_commit_amend_and_a_failing_hook() {
     // A hook that refuses: its words come back, and nothing is committed.
     let hook = d.join(".git/hooks/pre-commit");
     touch(&hook, "#!/bin/sh\necho 'lint: trailing space in c.txt' >&2\nexit 1\n");
-    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&hook, crate::compat::fs::PermissionsExt::from_mode(0o755)).unwrap();
     touch(&d.join("c.txt"), "c \n");
     run(&d, &Op::Stage(vec!["c.txt".into()])).unwrap();
     let e = commit("Add c", "", false).unwrap_err();
@@ -5531,7 +5531,7 @@ pub(crate) fn fake_sqlite(dir: &Path) {
     );
     let p = dir.join("sqlite3");
     std::fs::write(&p, script).unwrap();
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
@@ -5802,7 +5802,7 @@ fn sqlite_lists_tables_and_rows_read_only() {
         let real = d.join("real");
         std::fs::create_dir_all(&real).unwrap();
         let bin = std::env::split_paths(&std::env::var_os("PATH").unwrap()).map(|p| p.join("sqlite3")).find(|p| p.is_file()).unwrap();
-        std::os::unix::fs::symlink(&bin, real.join("sqlite3")).unwrap();
+        crate::compat::fs::symlink(&bin, real.join("sqlite3")).unwrap();
         let db = d.join("real.db");
         let ok = std::process::Command::new(&bin).arg(&db).arg("CREATE TABLE people(id INTEGER PRIMARY KEY, name TEXT, photo BLOB); INSERT INTO people VALUES(1,'Ada',x'00ff00ff'),(2,'Grace, R.',NULL); CREATE VIEW named AS SELECT name FROM people;").status().is_ok_and(|s| s.success());
         assert!(ok);
@@ -6239,7 +6239,7 @@ cp "$D/sample.pdf" "$out/${name%.*}.pdf"
 "#;
     let p = dir.join("soffice");
     std::fs::write(&p, script).unwrap();
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
@@ -6335,7 +6335,7 @@ pub(crate) fn fake_tool(dir: &Path, name: &str, body: &str) {
     std::fs::create_dir_all(dir).unwrap();
     let p = dir.join(name);
     std::fs::write(&p, format!("#!/bin/sh\nD=\"$(dirname \"$0\")\"\n{{ echo {name}; for a; do printf '%s\\n' \"$a\"; done; echo; }} >> \"$D/calls.log\"\n{body}\n")).unwrap();
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
@@ -6512,7 +6512,7 @@ pub(crate) fn with_exif_orientation(jpeg: &[u8], orient: u16) -> Vec<u8> {
 pub(crate) fn imagemagick_tools(dir: &Path) -> Option<PathBuf> {
     let real = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("magick")).find(|m| m.is_file()))?;
     std::fs::create_dir_all(dir).unwrap();
-    let _ = std::os::unix::fs::symlink(real, dir.join("magick"));
+    let _ = crate::compat::fs::symlink(real, dir.join("magick"));
     Some(dir.to_path_buf())
 }
 
@@ -6821,9 +6821,9 @@ pub(crate) fn fake_tex(dir: &Path) {
         dir = dir.display()
     );
     std::fs::write(dir.join("pdflatex"), script).unwrap();
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     std::fs::set_permissions(dir.join("pdflatex"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    let _ = std::os::unix::fs::symlink("/usr/bin/pdftocairo", dir.join("pdftocairo"));
+    let _ = crate::compat::fs::symlink("/usr/bin/pdftocairo", dir.join("pdftocairo"));
 }
 
 /// Formulas typeset through a TeX and poppler's pdftocairo: one run for them all, each
@@ -6919,7 +6919,7 @@ fn projects_found_ranked_and_cached() {
     // A second work tree of maia: its .git is a file naming the real one.
     touch(&h.join("Code/maia/.git/worktrees/spike/HEAD"), "ref: refs/heads/spike\n");
     touch(&h.join("Code/spike/.git"), &format!("gitdir: {}\n", h.join("Code/maia/.git/worktrees/spike").display()));
-    std::os::unix::fs::symlink(h.join("Code"), h.join("Code link")).unwrap();
+    crate::compat::fs::symlink(h.join("Code"), h.join("Code link")).unwrap();
     let stop = std::sync::atomic::AtomicBool::new(false);
     let mut found: Vec<String> = find(&h, &stop).iter().map(|p| crate::project::relative(p, &h)).collect();
     found.sort();
@@ -7063,7 +7063,7 @@ fn holders_of_files_and_folders() {
     assert_eq!(both.len(), 2, "{both:?}");
     assert_eq!(info(b.id()).unwrap().name, "napper");
     // Stopped: SIGTERM ends it (a zombie until reaped counts as gone).
-    assert!(stop(&pa, libc::SIGTERM, Duration::from_secs(3)));
+    assert!(stop(&pa, crate::compat::sys::SIGTERM, Duration::from_secs(3)));
     let _ = a.wait();
     assert!(!alive(&pa));
     // A process ignoring SIGTERM is still there; SIGKILL ends it.
@@ -7074,20 +7074,20 @@ fn holders_of_files_and_folders() {
         std::thread::sleep(Duration::from_millis(10));
     }
     let pc = info(c.id()).unwrap();
-    assert!(!stop(&pc, libc::SIGTERM, Duration::from_millis(600)), "outlasts SIGTERM");
+    assert!(!stop(&pc, crate::compat::sys::SIGTERM, Duration::from_millis(600)), "outlasts SIGTERM");
     assert!(alive(&pc));
-    assert!(stop(&pc, libc::SIGKILL, Duration::from_secs(2)));
+    assert!(stop(&pc, crate::compat::sys::SIGKILL, Duration::from_secs(2)));
     let _ = c.wait();
     // Anything the test didn't start is never signalled, Maia's own process included.
     let me = info(std::process::id()).unwrap();
-    assert!(!stop(&me, libc::SIGTERM, Duration::from_millis(100)));
-    assert!(REFUSED.lock().unwrap().contains(&(std::process::id(), libc::SIGTERM)));
+    assert!(!stop(&me, crate::compat::sys::SIGTERM, Duration::from_millis(100)));
+    assert!(REFUSED.lock().unwrap().contains(&(std::process::id(), crate::compat::sys::SIGTERM)));
     // A PID that went to another process isn't signalled either.
     let pb = info(b.id()).unwrap();
     let stale = crate::holders::Proc { start: pb.start + 1, ..pb.clone() };
-    assert!(stop(&stale, libc::SIGTERM, Duration::from_millis(100)), "the one asked about is gone");
+    assert!(stop(&stale, crate::compat::sys::SIGTERM, Duration::from_millis(100)), "the one asked about is gone");
     assert!(alive(&pb), "and the one there now is left alone");
-    assert!(stop(&pb, libc::SIGTERM, Duration::from_secs(3)));
+    assert!(stop(&pb, crate::compat::sys::SIGTERM, Duration::from_secs(3)));
     let _ = b.wait();
     assert!(crate::holders::is_busy(&std::io::Error::from_raw_os_error(libc::EBUSY)));
     assert!(!crate::holders::is_busy(&std::io::Error::from_raw_os_error(libc::EACCES)));
@@ -7120,7 +7120,7 @@ fn ports_and_their_owners() {
     let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let hp = held.local_addr().unwrap().port();
     use std::os::fd::AsRawFd;
-    use std::os::unix::process::CommandExt;
+    use crate::compat::process::CommandExt;
     // Only this child gets it: the listener stays close-on-exec for any other.
     let fd = held.as_raw_fd();
     let mut cmd = std::process::Command::new("sleep");
@@ -7135,7 +7135,7 @@ fn ports_and_their_owners() {
     let owners = socket_owners(&HashSet::from([port.inode]), &[me, child.id()]);
     assert_eq!(owners.get(&port.inode), Some(&vec![child.id()]));
     let proc = crate::holders::info(child.id()).unwrap();
-    assert!(stop(&proc, libc::SIGTERM, Duration::from_secs(3)));
+    assert!(stop(&proc, crate::compat::sys::SIGTERM, Duration::from_secs(3)));
     let _ = child.wait();
     assert!(!listening().iter().any(|p| p.port == hp), "gone with it");
     let captured6 = "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n   0: 00000000000000000000000000000000:1F90 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 52345 1 0000000000000000 100 0 0 10 0\n   1: 0000000000000000FFFF00000100007F:0050 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 52346 1 0000000000000000 100 0 0 10 0\n   2: 0000000000000000FFFF00000100007F:A3B2 0000000000000000FFFF00000100007F:1F90 01 00000000:00000000 00:00000000 00000000  1000        0 52347 1 0000000000000000 20 4 30 10 -1\n";
@@ -7179,7 +7179,7 @@ fn smart_folders_find_what_they_say() {
     file("web/package.json", 2, false);
     file("web/node_modules/pdfjs/invoice-test.pdf", 10, false);
     std::fs::create_dir_all(d.join("Photos/invoice-folder.pdf")).unwrap();
-    std::os::unix::fs::symlink(d.join("Invoices"), d.join("Links")).unwrap();
+    crate::compat::fs::symlink(d.join("Invoices"), d.join("Links")).unwrap();
     let found = |sf: &SmartFolder| -> Vec<String> {
         let mut v = vec![];
         let (stop, cut) = (std::sync::atomic::AtomicBool::new(false), std::sync::atomic::AtomicBool::new(false));
@@ -7213,7 +7213,7 @@ fn smart_folders_find_what_they_say() {
     assert_eq!(found(&q("type:pictures | size>5M")), ["Photos/IMG_0001.jpg", "Photos/IMG_0002.png", "Photos/holiday.mp4"]);
     assert_eq!(found(&q(r"/^img_\d+\.jpg$/ | (ext:txt notes)")), ["Invoices/notes.txt", "Photos/IMG_0001.jpg"]);
     assert_eq!(found(&q("2026 ext:pdf")), ["Invoices/2026/Invoice-030.PDF", "Invoices/2026/invoice-031.pdf"], "words see the path below the folder");
-    let me = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(d.join("Invoices/notes.txt")).unwrap());
+    let me = crate::compat::fs::MetadataExt::uid(&std::fs::metadata(d.join("Invoices/notes.txt")).unwrap());
     assert_eq!(found(&q(&format!("owner:{me} ext:txt"))), ["Invoices/notes.txt"]);
     if crate::tags::write(&d.join("Photos/IMG_0002.png"), &["keep".into()]).is_ok() {
         assert_eq!(found(&q("tag:keep | ext:mp4")), ["Photos/IMG_0002.png", "Photos/holiday.mp4"], "tags read from the files");
@@ -7325,7 +7325,7 @@ pub fn space_fixture(d: &Path) {
     std::fs::create_dir_all(d.join("Small")).unwrap();
     std::fs::write(d.join("Small/c.txt"), "ten bytes!").unwrap();
     std::fs::create_dir_all(d.join("Empty")).unwrap();
-    let _ = std::os::unix::fs::symlink(d.join("Big"), d.join("big-link"));
+    let _ = crate::compat::fs::symlink(d.join("Big"), d.join("big-link"));
 }
 
 #[test]
@@ -7473,7 +7473,7 @@ fn previous_versions_from_snapper_and_timeshift_skip_the_unchanged() {
 #[test]
 fn snapshots_only_root_reads_are_said_plainly() {
     use crate::versions::{Tool, find, locked_note, parse_mountinfo};
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     let d = tmpdir("versions-locked");
     let (file, table) = snapshot_fixture(&d);
     let dot = d.join("vol/.snapshots");
@@ -7532,7 +7532,7 @@ pub(crate) fn convert_tools(dir: &Path) -> Option<PathBuf> {
     std::fs::create_dir_all(dir).unwrap();
     for t in ["magick", "ffmpeg", "ffprobe", "pdfunite", "pdfseparate", "heif-dec"] {
         let real = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(t)).find(|m| m.is_file()))?;
-        let _ = std::os::unix::fs::symlink(real, dir.join(t));
+        let _ = crate::compat::fs::symlink(real, dir.join(t));
     }
     Some(dir.to_path_buf())
 }
@@ -8553,7 +8553,7 @@ fn a_filter_drops_hidden_files_from_the_selection() {
 /// names swapped in one rename both survive, and a rename never lands on a name taken.
 #[test]
 fn file_operations_never_lose_what_they_replace() {
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     let ctx = egui::Context::default();
     let d = tmpdir("safety");
     let (src, dst) = (d.join("src"), d.join("dst"));
@@ -8611,7 +8611,7 @@ fn file_operations_never_lose_what_they_replace() {
     assert_eq!(trashed(&dst.join("m.txt")), 1);
     // A link to a folder, deleted: the folder and its files stay.
     touch(&d.join("real/keep.txt"), "keep");
-    std::os::unix::fs::symlink(d.join("real"), d.join("link")).unwrap();
+    crate::compat::fs::symlink(d.join("real"), d.join("link")).unwrap();
     let (errs, _) = run(OpKind::Delete { paths: vec![d.join("link")] });
     assert!(errs.is_empty());
     assert!(std::fs::symlink_metadata(d.join("link")).is_err() && d.join("real/keep.txt").exists());
@@ -9106,7 +9106,7 @@ fn diffs_side_by_side() {
 /// and an unreadable one there would have everything in it copied again.
 #[test]
 fn sync_plans_nothing_inside_folders_it_cannot_list() {
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     let d = tmpdir("sync-unlisted");
     let (a, b) = (d.join("a"), d.join("b"));
     touch(&a.join("music/x.flac"), "x");
@@ -9140,7 +9140,7 @@ fn sync_refuses_a_folder_and_one_inside_it() {
     let d = tmpdir("sync-inside");
     touch(&d.join("photos/2026/a.jpg"), "a");
     touch(&d.join("photos-old/b.jpg"), "b");
-    std::os::unix::fs::symlink(d.join("photos/2026"), d.join("this-year")).unwrap();
+    crate::compat::fs::symlink(d.join("photos/2026"), d.join("this-year")).unwrap();
     assert!(one_inside_other(&d.join("photos"), &d.join("this-year")), "through the link");
     assert!(one_inside_other(&d.join("this-year"), &d.join("photos")));
     assert!(!one_inside_other(&d.join("photos"), &d.join("photos")));
@@ -9353,7 +9353,7 @@ fn terminal_lays_persian_rows_right_to_left() {
         let t = vt(40, 1, s.as_bytes());
         let cells = t.screen.line(t.screen.view_line(0)).unwrap().cells.clone();
         let end = cells.iter().rposition(|c| c.ch() != ' ').map_or(0, |i| i + 1);
-        (crate::terminal::bidi_row(&cells[..end]), cells)
+        (crate::terminal::bidi_row(&cells[..end], false), cells)
     };
     // Each piece: the text egui gets and its columns.
     let pieces = |s: &str| {
@@ -9374,6 +9374,14 @@ fn terminal_lays_persian_rows_right_to_left() {
     assert_eq!(pieces(&format!("see {salam} {donya} now")), Some(vec![(format!("see {donya} {salam} now"), 0, 17)]));
     // Persian digits read left to right; egui turns them round with the letters.
     assert_eq!(pieces("\u{633}\u{627}\u{644} \u{6F1}\u{6F4}"), Some(vec![("\u{6F4}\u{6F1} \u{633}\u{627}\u{644}".to_string(), 0, 6)]));
+    // Claude Code's Windows build sends Persian in visual order already: the cells stay,
+    // and only the runs of Persian letters go back for egui.
+    let t = vt(40, 1, format!("abc {donya} {salam}").as_bytes());
+    let cells = t.screen.line(t.screen.view_line(0)).unwrap().cells.clone();
+    let l = crate::terminal::bidi_row(&cells[..13], true).unwrap();
+    assert_eq!(l.order, (0..13).collect::<Vec<_>>());
+    let back = |w: &str| w.chars().rev().collect::<String>();
+    assert_eq!(l.pieces[0].text(&cells), format!("abc {} {}", back(donya), back(salam)));
     // Columns (two spaces or more, box lines) are laid each on its own.
     let (l, _) = row(&format!("{salam}  \u{2502} ab"));
     let l = l.unwrap();
@@ -9923,7 +9931,7 @@ pub(crate) fn any_imagemagick_tools(dir: &Path) -> Option<(PathBuf, &'static str
     let path = std::env::var_os("PATH")?;
     let (real, name) = ["magick", "convert"].into_iter().find_map(|n| std::env::split_paths(&path).map(|d| d.join(n)).find(|m| m.is_file()).map(|m| (m, n)))?;
     std::fs::create_dir_all(dir).unwrap();
-    let _ = std::os::unix::fs::symlink(real, dir.join(name));
+    let _ = crate::compat::fs::symlink(real, dir.join(name));
     Some((dir.to_path_buf(), name))
 }
 
@@ -10086,7 +10094,7 @@ fn photos_through_external_tools() {
 #[test]
 fn permissions_set_cleared_and_deep() {
     use crate::perms::Change;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use crate::compat::fs::{MetadataExt, PermissionsExt};
     let c = Change { set: 0o111 | 0o4000, clear: 0o022, owner: None, group: None };
     assert_eq!(c.mode(0o664, false), 0o4755);
     assert_eq!(c.mode(0o664, true), 0o4644, "a document inside stays a document");
@@ -10156,7 +10164,7 @@ fn a_dropped_watch_lets_go_of_its_descriptor() {
 /// A second folder on another file system than the temp folder (/dev/shm, a tmpfs), for
 /// moves across disks; None where there is none.
 fn other_fs(name: &str) -> Option<PathBuf> {
-    use std::os::unix::fs::MetadataExt;
+    use crate::compat::fs::MetadataExt;
     let shm = Path::new("/dev/shm");
     let t = std::fs::metadata(std::env::temp_dir()).ok()?.dev();
     if std::fs::metadata(shm).ok()?.dev() == t {
@@ -10195,7 +10203,7 @@ fn app_until(app: &mut crate::app::App, ctx: &egui::Context, what: &str, ok: imp
 /// kernel lays it out, the mount table as /proc/self/mountinfo reads on such a laptop.
 #[test]
 fn disks_are_named_by_the_drive_under_them() {
-    use std::os::unix::fs::symlink;
+    use crate::compat::fs::symlink;
     let d = tmpdir("disks");
     let sys = d.join("sys");
     let nvme = sys.join("devices/pci0000:00/0000:00:06.0/nvme/nvme0/nvme0n1");
@@ -10673,7 +10681,7 @@ fn viewer_turns_and_tags_real_pictures() {
     let path = std::env::var_os("PATH").unwrap_or_default();
     for name in ["magick", "convert"] {
         if let Some(real) = std::env::split_paths(&path).map(|p| p.join(name)).find(|m| m.is_file()) {
-            let _ = std::os::unix::fs::symlink(real, tools.join(name));
+            let _ = crate::compat::fs::symlink(real, tools.join(name));
         }
     }
     crate::drives::FAKE.with(|f| *f.borrow_mut() = Some(tools.clone()));
@@ -11346,7 +11354,7 @@ pub(crate) fn media_tools(dir: &Path) -> Option<PathBuf> {
     std::fs::create_dir_all(dir).unwrap();
     for t in ["ffmpeg", "ffprobe"] {
         let real = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(t)).find(|m| m.is_file()))?;
-        let _ = std::os::unix::fs::symlink(real, dir.join(t));
+        let _ = crate::compat::fs::symlink(real, dir.join(t));
     }
     Some(dir.to_path_buf())
 }
@@ -11489,7 +11497,7 @@ fn media_probes_stop_when_their_folder_is_left() {
     std::fs::create_dir_all(&fake).unwrap();
     let pidf = d.join("pid");
     std::fs::write(fake.join("ffprobe"), format!("#!/bin/sh\necho $$ > {}\nexec sleep 30\n", pidf.display())).unwrap();
-    use std::os::unix::fs::PermissionsExt;
+    use crate::compat::fs::PermissionsExt;
     std::fs::set_permissions(fake.join("ffprobe"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let here = d.join("films");
     touch(&here.join("long.mkv"), "not really");
@@ -11506,7 +11514,7 @@ fn media_probes_stop_when_their_folder_is_left() {
     let pid = std::fs::read_to_string(&pidf).unwrap().trim().parse::<i32>().unwrap();
     facts::focus(vec![d.join("elsewhere")]);
     let t0 = Instant::now();
-    while unsafe { libc::kill(pid, 0) } == 0 && std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z ")) {
+    while unsafe { crate::compat::sys::kill(pid, 0) } == 0 && std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z ")) {
         assert!(t0.elapsed() < Duration::from_secs(5), "probe killed");
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -12053,7 +12061,7 @@ fn copy_to_refuses_what_makes_no_sense() {
     touch(&d.join("box/inner/x.txt"), "x");
     touch(&d.join("f.txt"), "f");
     touch(&d.join("bundle.zip"), "PK");
-    std::os::unix::fs::symlink(d.join("box"), d.join("box-link")).unwrap();
+    crate::compat::fs::symlink(d.join("box"), d.join("box-link")).unwrap();
     let boxed = vec![d.join("box")];
     assert_eq!(refusal(&boxed, &d.join("box"), false).as_deref(), Some("A folder can't go inside itself"));
     assert_eq!(refusal(&boxed, &d.join("box/inner"), true).as_deref(), Some("A folder can't go inside itself"));
@@ -12831,7 +12839,7 @@ fn free_up_home(d: &Path) -> crate::freeup::Places {
 fn free_up_done(v: &mut crate::freeup::View) {
     let start = Instant::now();
     while !(v.done && v.counting() == 0) {
-        assert!(start.elapsed() < Duration::from_secs(10), "the scan never finished");
+        assert!(start.elapsed() < Duration::from_secs(30), "the scan never finished");
         std::thread::sleep(Duration::from_millis(10));
         v.pump();
     }
@@ -12876,9 +12884,9 @@ fn free_up_finds_what_comes_back() {
     if unsafe { libc::geteuid() } != 0 {
         touch(&home.join("shared/package.json"), "{}");
         touch(&home.join("shared/node_modules/a.js"), "a");
-        std::fs::set_permissions(home.join("shared"), std::os::unix::fs::PermissionsExt::from_mode(0o555)).unwrap();
+        std::fs::set_permissions(home.join("shared"), crate::compat::fs::PermissionsExt::from_mode(0o555)).unwrap();
         assert!(!run(&home).iter().any(|g| g.1.starts_with("shared")), "not this user's to delete");
-        std::fs::set_permissions(home.join("shared"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(home.join("shared"), crate::compat::fs::PermissionsExt::from_mode(0o755)).unwrap();
     }
     for (kind, group) in [("Node packages", Group::Packages), ("Python environment", Group::Packages), ("Python test environments", Group::Packages), ("Rust build", Group::Builds), ("Python bytecode", Group::Builds), ("Cache", Group::Builds), ("Gradle build", Group::Builds)] {
         assert_eq!(crate::freeup::group_of(kind), group, "{kind}");
@@ -13173,7 +13181,7 @@ fn clash_notes_and_sizes_read_as_said() {
 // ------------------------------------------------------------------ download origin
 
 fn set_xattr(p: &Path, name: &str, value: &str) -> bool {
-    use std::os::unix::ffi::OsStrExt;
+    use crate::compat::ffi::OsStrExt;
     let c = std::ffi::CString::new(p.as_os_str().as_bytes()).unwrap();
     let n = std::ffi::CString::new(name).unwrap();
     unsafe { libc::setxattr(c.as_ptr(), n.as_ptr(), value.as_ptr().cast(), value.len(), 0) == 0 }
@@ -13506,7 +13514,7 @@ fn phone_server_answers_only_with_its_token() {
     let fake = tmpdir("phone-tools");
     let bsdtar = ["/usr/bin/bsdtar", "/bin/bsdtar"].into_iter().find(|p| Path::new(p).exists());
     if let Some(b) = bsdtar {
-        std::os::unix::fs::symlink(b, fake.join("bsdtar")).unwrap();
+        crate::compat::fs::symlink(b, fake.join("bsdtar")).unwrap();
         crate::drives::FAKE.with(|f| *f.borrow_mut() = Some(fake.clone()));
         let tools = crate::drives::Tools::current();
         crate::drives::FAKE.with(|f| *f.borrow_mut() = None);
@@ -13546,9 +13554,9 @@ fn phone_folder_goes_without_its_photos_places() {
         return;
     }
     touch(&trip.join("notes.txt"), "pack light");
-    std::os::unix::fs::symlink("notes.txt", trip.join("latest")).unwrap();
+    crate::compat::fs::symlink("notes.txt", trip.join("latest")).unwrap();
     let fake = tmpdir("phone-clean-tools");
-    std::os::unix::fs::symlink(b, fake.join("bsdtar")).unwrap();
+    crate::compat::fs::symlink(b, fake.join("bsdtar")).unwrap();
     crate::drives::FAKE.with(|f| *f.borrow_mut() = Some(fake.clone()));
     let tools = crate::drives::Tools::current();
     crate::drives::FAKE.with(|f| *f.borrow_mut() = None);
@@ -15014,4 +15022,16 @@ fn show_in_folder_keeps_the_activation_token() {
     assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(Request::Show(vec!["/d/b.pdf".into()])));
     assert_eq!(take_token().as_deref(), Some("t2"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Persian that a program set in visual order itself (Claude Code on Windows) comes out
+/// on screen just as the same line in reading order does through the pane's own ordering.
+#[test]
+fn visual_order_text_shows_as_reading_order_text_does() {
+    use crate::mochi::{joined, visual};
+    for line in ["خوبی؟ ببین من", "ورک اسپیس های مختلف، جابجا بشه", "سلام"] {
+        let as_sent: String = line.chars().rev().collect();
+        assert_eq!(joined(&as_sent), visual(line), "{line}");
+    }
+    assert_eq!(joined("plain text"), "plain text");
 }

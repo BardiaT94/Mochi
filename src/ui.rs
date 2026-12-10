@@ -15,6 +15,8 @@ use crate::theme::{Glyph, Palette, paint_glyph};
 
 // Mochi: taller bars (title and tabs, path, status).
 pub const TITLE_H: f32 = 48.0;
+/// macOS: room at the window's top left for its own close, minimise and zoom buttons.
+pub const MAC_LIGHTS: f32 = if cfg!(target_os = "macos") { 70.0 } else { 0.0 };
 pub const TAB_H: f32 = 40.0;
 /// A pinned tab: its icon with room either side.
 const PIN_TAB_W: f32 = 40.0;
@@ -615,6 +617,7 @@ impl App {
         let mut ui = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(vec2(6.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         // Menu and sidebar toggle live in the sidebar header while it is shown.
         if !self.sidebar {
+            ui.add_space(MAC_LIGHTS);
             let r = glyph_button(&mut ui, Glyph::Menu, "", true, &pal);
             if cmd_tip(r, None, Cmd::MainMenu, &self.keymap, &pal).clicked() {
                 self.popup = if matches!(self.popup, Popup::MainMenu) { Popup::None } else { Popup::MainMenu };
@@ -635,7 +638,9 @@ impl App {
         // (left/right splits get one strip each); the window buttons stay at the far right.
         // Window buttons (3 × 40), a gap, the tab-list chevron (26) and the spacing between
         // those five items, plus a small margin before the last tab strip.
-        let right_reserved = 3.0 * 40.0 + 4.0 + 34.0 + 4.0 * ui.spacing().item_spacing.x + 6.0;
+        // macOS: its own buttons are at the left (MAC_LIGHTS), none drawn here.
+        let own_buttons = if cfg!(target_os = "macos") { 0.0 } else { 3.0 * 40.0 };
+        let right_reserved = own_buttons + 4.0 + 34.0 + 4.0 * ui.spacing().item_spacing.x + 6.0;
         let mut tops: Vec<(u64, Rect)> = {
             let mut leaves = vec![];
             self.tree.leaves(&mut leaves);
@@ -669,7 +674,8 @@ impl App {
         ui.allocate_space(vec2((rect.right() - right_reserved - ui.cursor().min.x).max(0.0), 1.0));
         // Tab search chevron + window buttons on the right.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            for (kind, tip) in [(2, "Close"), (1, "Maximize"), (0, "Minimize")] {
+            let own: &[(u8, &str)] = if cfg!(target_os = "macos") { &[] } else { &[(2, "Close"), (1, "Maximize"), (0, "Minimize")] };
+            for &(kind, tip) in own {
                 let (r, resp) = ui.allocate_exact_size(vec2(40.0, TITLE_H), Sense::click());
                 note_control(ui, r, "window button");
                 let hovered = resp.hovered();
@@ -764,7 +770,8 @@ impl App {
         let dragging_files = matches!(self.drag, Some(Drag::Files { .. }));
         let pointer = ui.ctx().pointer_hover_pos();
         let released = ui.input(|i| i.pointer.any_released());
-        let ctrl = ui.input(|i| i.modifiers.ctrl);
+        // The copy key: Ctrl, or Option on macOS.
+        let ctrl = ui.input(|i| if cfg!(target_os = "macos") { i.modifiers.alt } else { i.modifiers.ctrl });
         let mut actions = vec![];
         let mut insert_marker: Option<f32> = None;
         let mut drop_index: Option<usize> = None;
@@ -1392,6 +1399,13 @@ impl App {
                 for c in path.components() {
                     acc.push(c);
                     let label = match c {
+                        // Windows: the root after a drive (`C:` then `\`) is part of the drive's step.
+                        std::path::Component::RootDir if segs.last().is_some_and(|(l, _): &(String, PathBuf)| l.ends_with(':')) => {
+                            if let Some(last) = segs.last_mut() {
+                                last.1 = acc.clone();
+                            }
+                            continue;
+                        }
                         std::path::Component::RootDir => "/".to_string(),
                         _ => c.as_os_str().to_string_lossy().into_owned(),
                     };
@@ -1907,7 +1921,8 @@ impl App {
         let pal = self.pal;
         let Some(pp) = ui.ctx().pointer_hover_pos() else { return };
         let released = ui.input(|i| i.pointer.any_released());
-        let ctrl = ui.input(|i| i.modifiers.ctrl);
+        // The copy key: Ctrl, or Option on macOS.
+        let ctrl = ui.input(|i| if cfg!(target_os = "macos") { i.modifiers.alt } else { i.modifiers.ctrl });
         match &self.drag {
             Some(Drag::Tab { panel, idx, title }) => {
                 let (from, idx, title) = (*panel, *idx, title.clone());
@@ -1924,7 +1939,7 @@ impl App {
                 let tw = ghost.width() - 46.0;
                 painter.galley(pos2(ghost.left() + 26.0, ghost.center().y - tg.size().y / 2.0), listing::elided(ui, &title, FontId::proportional(12.0), tw, pal.text), pal.text);
                 paint_glyph(&painter, Rect::from_center_size(pos2(ghost.right() - 11.0, ghost.center().y), Vec2::splat(9.0)), Glyph::Close, pal.text_dim);
-                let hint = painter.layout_no_wrap(if ctrl { "Copy".into() } else { "Move (Ctrl to copy)".into() }, FontId::proportional(10.5), pal.text_dim);
+                let hint = painter.layout_no_wrap(if ctrl { "Copy".into() } else if cfg!(target_os = "macos") { "Move (Option to copy)".into() } else { "Move (Ctrl to copy)".into() }, FontId::proportional(10.5), pal.text_dim);
                 let hr = Rect::from_min_size(pos2(ghost.left() + 18.0, ghost.bottom() + 3.0), hint.size() + vec2(12.0, 6.0));
                 painter.rect(hr, CornerRadius::same(4), pal.raised, Stroke::new(1.0, pal.border), StrokeKind::Inside);
                 painter.galley(hr.min + vec2(6.0, 3.0), hint, pal.text_dim);
@@ -2253,7 +2268,8 @@ impl App {
 
     /// Invisible resize handles at the window edges (we draw our own decorations).
     fn window_edges(&self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)) {
+        // macOS: the window's own frame resizes it.
+        if cfg!(target_os = "macos") || ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)) {
             return;
         }
         let r = ctx.content_rect();

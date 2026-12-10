@@ -9,11 +9,11 @@ pub(crate) fn secs(t: SystemTime) -> i64 {
     }
 }
 
-pub fn local(t: SystemTime) -> libc::tm {
-    let s = secs(t) as libc::time_t;
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+pub fn local(t: SystemTime) -> crate::compat::time::tm {
+    let s = secs(t) as crate::compat::time::time_t;
+    let mut tm: crate::compat::time::tm = unsafe { std::mem::zeroed() };
     unsafe {
-        libc::localtime_r(&s, &mut tm);
+        crate::compat::time::localtime_r(&s, &mut tm);
     }
     tm
 }
@@ -23,7 +23,7 @@ pub fn format(t: SystemTime, fmt: &str) -> String {
     let tm = local(t);
     let Ok(cfmt) = std::ffi::CString::new(fmt) else { return String::new() };
     let mut buf = vec![0u8; 256];
-    let n = unsafe { libc::strftime(buf.as_mut_ptr() as *mut libc::c_char, buf.len(), cfmt.as_ptr(), &tm) };
+    let n = unsafe { crate::compat::time::strftime(buf.as_mut_ptr() as *mut libc::c_char, buf.len(), cfmt.as_ptr(), &tm) };
     buf.truncate(n);
     String::from_utf8_lossy(&buf).into_owned()
 }
@@ -40,7 +40,7 @@ pub fn parse_local(s: &str) -> Option<SystemTime> {
     if n.len() < 6 {
         return None;
     }
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let mut tm: crate::compat::time::tm = unsafe { std::mem::zeroed() };
     tm.tm_year = n[0] - 1900;
     tm.tm_mon = n[1] - 1;
     tm.tm_mday = n[2];
@@ -48,7 +48,7 @@ pub fn parse_local(s: &str) -> Option<SystemTime> {
     tm.tm_min = n[4];
     tm.tm_sec = n[5];
     tm.tm_isdst = -1;
-    let t = unsafe { libc::mktime(&mut tm) };
+    let t = unsafe { crate::compat::time::mktime(&mut tm) };
     if t < 0 {
         return None;
     }

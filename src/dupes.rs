@@ -154,7 +154,7 @@ pub fn find(root: &Path, stop: &AtomicBool, out: &mut dyn FnMut(Msg)) {
 }
 
 fn gather(root: &Path, stop: &AtomicBool, out: &mut dyn FnMut(Msg)) -> Vec<File> {
-    use std::os::unix::fs::MetadataExt;
+    use crate::compat::fs::MetadataExt;
     let mut files = vec![];
     let Ok(dev) = std::fs::metadata(root).map(|m| m.dev()) else { return files };
     if crate::fsx::is_virtual_fs(root) {
@@ -181,7 +181,9 @@ fn gather(root: &Path, stop: &AtomicBool, out: &mut dyn FnMut(Msg)) -> Vec<File>
                 if crate::buildclean::kind_by_name(name, &has).is_none() {
                     stack.push(path.clone());
                 }
-            } else if ft.is_file() && m.len() > 0 && inodes.insert((m.dev(), m.ino())) {
+            // Hard links count once. Windows: its metadata has no inode (and hard links are
+            // rare there), so each path counts.
+            } else if ft.is_file() && m.len() > 0 && (cfg!(windows) || inodes.insert((m.dev(), m.ino()))) {
                 files.push(File { path: path.clone(), size: m.len(), modified: m.modified().ok() });
                 if files.len() % 512 == 0 {
                     out(Msg::Counted(files.len()));

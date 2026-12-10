@@ -225,9 +225,18 @@ pub fn login_shell() -> String {
     if let Ok(sh) = std::env::var("SHELL") {
         return sh;
     }
-    let pw = unsafe { libc::getpwuid(libc::getuid()) };
-    let from_db = (!pw.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr((*pw).pw_shell) }.to_string_lossy().into_owned());
-    from_db.or_else(|| std::env::var("SHELL").ok()).filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into())
+    #[cfg(unix)]
+    {
+        let pw = unsafe { libc::getpwuid(crate::compat::sys::getuid()) };
+        let from_db = (!pw.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr((*pw).pw_shell) }.to_string_lossy().into_owned());
+        from_db.or_else(|| std::env::var("SHELL").ok()).filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into())
+    }
+    // Windows: PowerShell 7 when installed, else the Windows PowerShell every version ships.
+    #[cfg(windows)]
+    {
+        let on_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("pwsh.exe").is_file()));
+        if on_path { "pwsh.exe" } else { "powershell.exe" }.into()
+    }
 }
 
 /// Cloud drives mounted with rclone (`overlay/gdrive.sh`), shown in the sidebar's Storage:
@@ -318,6 +327,28 @@ pub fn search_score(q: &crate::fuzzy::Query, e: &crate::fsx::Entry) -> Option<i3
 }
 
 /// Kiro's program: on PATH, or where its installers put it.
+#[cfg(windows)]
+pub fn kiro() -> Option<PathBuf> {
+    // Kiro's installer: per user under %LOCALAPPDATA%\Programs\Kiro, or for all users under
+    // Program Files; its `bin\kiro.cmd` on PATH sits beside the app's folder.
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let on_path = std::env::var_os("PATH").into_iter().flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).filter(|d| d.join("kiro.cmd").is_file()).filter_map(|d| d.parent().map(|p| p.join("Kiro.exe")));
+    on_path
+        .chain(env("LOCALAPPDATA").map(|d| d.join("Programs\\Kiro\\Kiro.exe")))
+        .chain(env("ProgramFiles").map(|d| d.join("Kiro\\Kiro.exe")))
+        .find(|f| f.is_file())
+}
+
+/// Windows: the folder goes to Kiro.exe itself (the `kiro.cmd` shim would flash a console).
+#[cfg(windows)]
+pub fn open_kiro(dir: &std::path::Path) -> Result<(), String> {
+    let exe = kiro().ok_or("Kiro isn't installed (no Kiro.exe in Programs or Program Files)")?;
+    let mut c = std::process::Command::new(exe);
+    c.arg(dir).current_dir(dir);
+    crate::mime::spawn_detached(c)
+}
+
+#[cfg(unix)]
 pub fn kiro() -> Option<PathBuf> {
     let home = crate::fsx::home();
     let path = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default();
@@ -329,6 +360,7 @@ pub fn kiro() -> Option<PathBuf> {
 
 /// Open `dir` in Kiro, as `kiro ./` run there; through the login shell when Kiro is
 /// only on the shell's own PATH.
+#[cfg(unix)]
 pub fn open_kiro(dir: &std::path::Path) -> Result<(), String> {
     let mut c = match kiro() {
         Some(exe) => {
@@ -380,10 +412,11 @@ pub fn pill_r(r: Rect) -> CornerRadius {
     CornerRadius::same((r.height().min(r.width()) / 2.0).min(255.0) as u8)
 }
 
-/// The commands the palette offers: Maia's, less the recent-files ones Mochi left out.
+/// The commands the palette offers: Maia's, less the recent-files ones Mochi left out
+/// (and bookmarks, but on Windows).
 pub static COMMANDS: std::sync::LazyLock<Vec<crate::commands::Cmd>> = std::sync::LazyLock::new(|| {
     use crate::commands::Cmd;
-    crate::commands::ALL.iter().copied().filter(|c| !matches!(c, Cmd::Timeline | Cmd::ToggleRecents | Cmd::ToggleRecentsOnTop | Cmd::ToggleReadme)).collect()
+    crate::commands::ALL.iter().copied().filter(|c| !matches!(c, Cmd::Timeline | Cmd::ToggleRecents | Cmd::ToggleRecentsOnTop | Cmd::ToggleReadme) && (cfg!(windows) || *c != Cmd::ToggleBookmark)).collect()
 });
 
 // ------------------------------------------------------------------ updating
@@ -488,6 +521,20 @@ pub fn place_icon(p: &Painter, ic: Rect, g: Glyph, t: ThemeName, pal: &Palette, 
 }
 
 /// Digi Hamishe's regular face for Persian text, else any font fontconfig has for Persian.
+/// Windows: Digi Hamishe when installed; else none, and the built-in Vazirmatn is used
+/// (theme.rs).
+#[cfg(windows)]
+pub fn persian_font() -> Option<PathBuf> {
+    crate::compat::win::font_file("Digi Hamishe")
+}
+
+/// macOS: Digi Hamishe when installed; else none, and the built-in Vazirmatn is used.
+#[cfg(target_os = "macos")]
+pub fn persian_font() -> Option<PathBuf> {
+    crate::compat::mac::font_file("Digi Hamishe")
+}
+
+#[cfg(target_os = "linux")]
 pub fn persian_font() -> Option<PathBuf> {
     let list = |pat: &str| {
         let out = std::process::Command::new("fc-list").args(["--format=%{file}\n", pat]).output().ok()?;
@@ -496,8 +543,19 @@ pub fn persian_font() -> Option<PathBuf> {
     list("Digi Hamishe:style=Regular").or_else(|| list(":lang=fa:style=Regular"))
 }
 
-/// The terminal's font: Vazuntu Mono's regular face, for Latin and Persian alike, when
-/// installed; else the built-in copy (theme.rs).
+/// The terminal's font: Vazuntu Mono's regular face, for Latin and Persian alike.
+/// Windows: when installed; else the built-in copy (theme.rs).
+#[cfg(windows)]
+pub fn terminal_font() -> Option<PathBuf> {
+    crate::compat::win::font_file("Vazuntu Mono")
+}
+
+#[cfg(target_os = "macos")]
+pub fn terminal_font() -> Option<PathBuf> {
+    crate::compat::mac::font_file("Vazuntu Mono")
+}
+
+#[cfg(target_os = "linux")]
 pub fn terminal_font() -> Option<PathBuf> {
     let out = std::process::Command::new("fc-list").args(["--format=%{file}\n", "Vazuntu Mono:style=Regular"]).output().ok()?;
     String::from_utf8_lossy(&out.stdout).lines().next().map(PathBuf::from)
@@ -536,6 +594,28 @@ pub fn visual(text: &str) -> std::borrow::Cow<'_, str> {
     out.into()
 }
 
+/// `text` that is in visual order already (a program set it so for the screen): egui
+/// sets each run of Arabic-script letters right to left, so each run goes back in
+/// reading order and comes out on screen as it was given, its letters joined.
+pub fn joined(text: &str) -> std::borrow::Cow<'_, str> {
+    let rtl = |c: char| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF) || matches!(c, '\u{200C}' | '\u{200D}');
+    if !text.chars().any(rtl) {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut run: Vec<char> = vec![];
+    for c in text.chars() {
+        if rtl(c) {
+            run.push(c);
+        } else {
+            out.extend(run.drain(..).rev());
+            out.push(c);
+        }
+    }
+    out.extend(run.drain(..).rev());
+    out.into()
+}
+
 // ------------------------------------------------------------------ older systems
 
 // glibc 2.43 gave `acosf` and `atan2f` new symbol versions, so a build made on a current
@@ -552,3 +632,35 @@ pub extern "C" fn acosf(x: f32) -> f32 {
 pub extern "C" fn atan2f(y: f32, x: f32) -> f32 {
     (y as f64).atan2(x as f64) as f32
 }
+
+/// Files dropped with this held are copied, not moved: Ctrl on Linux and Windows, Option
+/// on macOS, as Finder does (Cmd there is the main modifier, which egui calls command).
+pub fn drop_copies(m: &egui::Modifiers) -> bool {
+    if cfg!(target_os = "macos") { m.alt && !m.shift } else { m.ctrl && !m.shift }
+}
+
+/// Files dropped with this held are linked: Ctrl+Shift, or Option+Shift on macOS.
+pub fn drop_links(m: &egui::Modifiers) -> bool {
+    if cfg!(target_os = "macos") { m.alt && m.shift } else { m.ctrl && m.shift }
+}
+
+/// macOS: eject the drive mounted at `mount` through diskutil, on a thread; a refusal (a
+/// file on it still open) is told as a note.
+#[cfg(target_os = "macos")]
+pub fn mac_eject(mount: PathBuf, notes: std::sync::Arc<std::sync::Mutex<Vec<String>>>, ctx: egui::Context) {
+    std::thread::spawn(move || {
+        let out = std::process::Command::new("diskutil").arg("eject").arg(&mount).output();
+        if let Some(why) = match out {
+            Ok(o) if o.status.success() => None,
+            Ok(o) => Some(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+            Err(e) => Some(e.to_string()),
+        } {
+            let name = mount.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            notes.lock().unwrap_or_else(|e| e.into_inner()).push(format!("Couldn't eject {name}: {why}"));
+        }
+        ctx.request_repaint();
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn mac_eject(_mount: PathBuf, _notes: std::sync::Arc<std::sync::Mutex<Vec<String>>>, _ctx: egui::Context) {}

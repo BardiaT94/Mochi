@@ -137,7 +137,7 @@ pub(crate) fn newest_trashed(path: &Path) -> Option<crate::trashcan::Item> {
 /// apart by when each was moved there, its inode's change time.
 pub(crate) fn newest_trashed_by(path: &Path, by: Option<std::time::SystemTime>) -> Option<crate::trashcan::Item> {
     let moved = |it: &crate::trashcan::Item| {
-        use std::os::unix::fs::MetadataExt;
+        use crate::compat::fs::MetadataExt;
         std::fs::symlink_metadata(&it.file).ok().map(|m| std::time::UNIX_EPOCH + std::time::Duration::new(m.ctime().max(0) as u64, m.ctime_nsec().clamp(0, 999_999_999) as u32))
     };
     crate::trashcan::list()

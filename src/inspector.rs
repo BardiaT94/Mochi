@@ -3210,9 +3210,17 @@ fn press_takes_keys(ui: &Ui, rect: Rect) -> Option<bool> {
     Some(rect.contains(pp))
 }
 
-/// The details the extra rows show, from one stat of `p`.
+/// Windows: the times it keeps; owners, inodes and devices are Unix ideas.
+#[cfg(windows)]
 fn extra_rows(p: &Path) -> Vec<(&'static str, String)> {
-    use std::os::unix::fs::MetadataExt;
+    let Ok(m) = std::fs::symlink_metadata(p) else { return vec![] };
+    vec![("Accessed", fsx::fmt_time(m.accessed().ok())), ("Created", fsx::fmt_time(m.created().ok()))]
+}
+
+/// The details the extra rows show, from one stat of `p`.
+#[cfg(unix)]
+fn extra_rows(p: &Path) -> Vec<(&'static str, String)> {
+    use crate::compat::fs::MetadataExt;
     let Ok(m) = std::fs::symlink_metadata(p) else { return vec![] };
     vec![
         ("Accessed", fsx::fmt_time(m.accessed().ok())),
@@ -3221,7 +3229,7 @@ fn extra_rows(p: &Path) -> Vec<(&'static str, String)> {
         ("Group", format!("{}", m.gid())),
         ("Links", m.nlink().to_string()),
         ("Inode", m.ino().to_string()),
-        ("Device", format!("{}:{}", libc::major(m.dev()), libc::minor(m.dev()))),
+        ("Device", format!("{}:{}", crate::compat::sys::major(m.dev()), crate::compat::sys::minor(m.dev()))),
         ("Blocks", format!("{} ({})", m.blocks(), fsx::fmt_size(m.blocks() * 512))),
     ]
 }

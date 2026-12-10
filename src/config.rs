@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::theme::ThemeName;
 
-pub const CONFIG_VERSION: u32 = 2;
+/// Windows: 3, for its larger default text (see `migrate`).
+pub const CONFIG_VERSION: u32 = if cfg!(windows) { 3 } else { 2 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 /// Kind of storage a folder lives on (decides folder-size scanning and thumbnails).
@@ -269,8 +270,8 @@ impl Default for Config {
             round_corners: true,
             rect_buttons: false,
             font_family: String::new(),
-            font_size: 12.0,
-            inspector_font_size: 12.5,
+            font_size: default_font_size(),
+            inspector_font_size: default_font_size() + 0.5,
             preview_line_spacing: 1.25,
             asset_cache_mb: 256,
             spacing: 1.0,
@@ -713,7 +714,8 @@ pub fn data_dir() -> PathBuf {
     dirs::data_dir().unwrap_or_else(|| crate::fsx::home().join(".local/share")).join(crate::mochi::DIR)
 }
 pub fn state_dir() -> PathBuf {
-    dirs::state_dir().unwrap_or_else(|| crate::fsx::home().join(".local/state")).join(crate::mochi::DIR)
+    // Windows has no state dir: %LOCALAPPDATA%, which stays on this machine.
+    dirs::state_dir().or_else(dirs::data_local_dir).unwrap_or_else(|| crate::fsx::home().join(".local/state")).join(crate::mochi::DIR)
 }
 pub fn config_path() -> PathBuf {
     config_dir().join("config.json")
@@ -771,12 +773,28 @@ pub fn load_config() -> Config {
 /// default date pattern was written out like a choice; left as it was, it gives way to
 /// the relative dates that are now the default. A pattern chosen on purpose stays.
 pub fn migrate(cfg: &mut Config) {
-    if cfg.version < 2 {
-        if cfg.date_format == "%x %H:%M" {
-            cfg.date_format.clear();
-        }
-        cfg.version = CONFIG_VERSION;
+    if cfg.version < 2 && cfg.date_format == "%x %H:%M" {
+        cfg.date_format.clear();
     }
+    // Windows: text left at the first port's sizes (Linux's) takes Windows' own.
+    #[cfg(windows)]
+    if cfg.version < 3 && cfg.font_size == 12.0 && cfg.inspector_font_size == 12.5 {
+        (cfg.font_size, cfg.inspector_font_size) = (default_font_size(), default_font_size() + 0.5);
+    }
+    cfg.version = cfg.version.max(CONFIG_VERSION);
+}
+
+/// The interface text's size in points. Windows: 14, near Explorer's list, which reads
+/// larger than Linux's 12 does (ClearType hints Explorer's text; here it is not hinted),
+/// and grown by the Accessibility > Text size slider as Windows' own apps are.
+fn default_font_size() -> f32 {
+    #[cfg(windows)]
+    return (14.0 * crate::compat::win::text_scale()).round();
+    // macOS: 14, as on Windows: the built-in Exo 2 reads small at Linux's 12.
+    #[cfg(target_os = "macos")]
+    return 14.0;
+    #[cfg(target_os = "linux")]
+    12.0
 }
 
 pub fn load_userdata() -> UserData {
