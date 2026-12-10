@@ -9,7 +9,7 @@
 # Signing runs once SignPath has accepted the project: the repository variable
 # SIGNPATH_ORGANIZATION_ID and the secret SIGNPATH_API_TOKEN switch it on. Without them
 # the files are released unsigned, as before.
-name: Windows release
+name: Release
 
 on:
   push:
@@ -133,7 +133,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" --clobber out/MochiSetup.exe out/MochiSetup.exe.sha256 out/mochi-windows.zip
 
   macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Version
