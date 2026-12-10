@@ -1,9 +1,10 @@
 # Mochi on macOS
 
 Mochi builds for macOS from the same code as Linux and Windows. The port was written on
-Linux on 2026-12-10, checked there with `cargo check` for both Mac processors, and is
-built and run on GitHub's Mac machines. It has not yet been used on a real Mac: the
-"Still to check on a Mac" list below is where that starts.
+Linux on 2026-12-10 and checked there with `cargo check` for both Mac processors. The same
+day GitHub's Mac (macos-15-intel) built the Universal app, linked it for both processors,
+signed it and ran `mochi --version`. Nobody has used its window yet: the "Still to check
+on a Mac" list below is where that starts.
 
 ## How it is built
 
