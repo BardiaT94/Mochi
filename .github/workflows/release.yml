@@ -35,7 +35,7 @@ jobs:
         run: |
           sudo rm -f /var/lib/man-db/auto-update
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 nsis p7zip-full
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 nsis p7zip-full librsvg2-bin imagemagick
           rustup target add x86_64-pc-windows-gnu
           curl -sfLo mesa.7z "https://github.com/pal1000/mesa-dist-win/releases/download/$MESA/mesa3d-$MESA-release-mingw.7z"
       - name: Version
@@ -85,6 +85,27 @@ jobs:
           makensis -V2 -DVERSION="$VERSION" packaging/windows/mochi.nsi
           mkdir -p out
           mv MochiSetup.exe out/
+      # The Microsoft Store's build: the same program with the `store` feature, laid out as
+      # an MSIX package's folder; the msix job packs it on Windows.
+      - name: Store build
+        run: |
+          cargo build --locked --release --target x86_64-pc-windows-gnu --features store --target-dir target-store
+          exe=target-store/x86_64-pc-windows-gnu/release/maia.exe
+          rm -rf msix && mkdir -p msix/software-gl msix/Assets
+          cp "$exe" msix/mochi.exe
+          cp "$exe" msix/software-gl/mochi.exe
+          cp dist-win/software-gl/opengl32.dll dist-win/software-gl/libgallium_wgl.dll dist-win/software-gl/MESA-LICENSE.txt msix/software-gl/
+          cp assets/fonts/OFL.txt msix/FONTS-LICENSE.txt
+          cp LICENSE msix/LICENSE.txt
+          sed "s/@VERSION@/$VERSION/" packaging/windows/msix/AppxManifest.xml > msix/AppxManifest.xml
+          # The tile fills its square in Start and the taskbar; the Store's logo likewise.
+          for n in Square44x44Logo:44 Square150x150Logo:150 StoreLogo:50; do
+            rsvg-convert -w "${n#*:}" -h "${n#*:}" -o "msix/Assets/${n%%:*}.png" assets/mochi.svg
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: msix-folder
+          path: msix/
       - name: Upload the installer for signing
         id: setup
         if: env.SIGNING == 'true'
@@ -168,3 +189,25 @@ jobs:
           done
           gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Mochi $VERSION" --notes "$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")"
           gh release upload "$GITHUB_REF_NAME" --clobber out-mac/Mochi.dmg out-mac/Mochi.dmg.sha256 out-mac/Mochi-macos.zip out-mac/Mochi-macos.zip.sha256
+
+  # The Store's package, packed with the Windows SDK's MakeAppx (unsigned: the Store signs
+  # it). Kept as the run's artifact `Mochi-store-msix`, uploaded to Partner Center by hand.
+  msix:
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: msix-folder
+          path: msix
+      - name: Pack
+        shell: pwsh
+        run: |
+          $mk = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          & $mk.FullName pack /d msix /p Mochi-store.msix /o
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-Item Mochi-store.msix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mochi-store-msix
+          path: Mochi-store.msix

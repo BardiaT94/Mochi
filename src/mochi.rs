@@ -416,8 +416,12 @@ pub fn pill_r(r: Rect) -> CornerRadius {
 /// (and bookmarks, but on Windows).
 pub static COMMANDS: std::sync::LazyLock<Vec<crate::commands::Cmd>> = std::sync::LazyLock::new(|| {
     use crate::commands::Cmd;
-    crate::commands::ALL.iter().copied().filter(|c| !matches!(c, Cmd::Timeline | Cmd::ToggleRecents | Cmd::ToggleRecentsOnTop | Cmd::ToggleReadme) && (cfg!(windows) || *c != Cmd::ToggleBookmark)).collect()
+    crate::commands::ALL.iter().copied().filter(|c| !matches!(c, Cmd::Timeline | Cmd::ToggleRecents | Cmd::ToggleRecentsOnTop | Cmd::ToggleReadme) && (cfg!(windows) || *c != Cmd::ToggleBookmark) && !(STORE && *c == Cmd::CheckUpdates)).collect()
 });
+
+/// The Microsoft Store's build (feature `store`): the Store keeps it up to date, and its
+/// package sandbox keeps registry keys and AppData to itself.
+pub const STORE: bool = cfg!(feature = "store");
 
 // ------------------------------------------------------------------ updating
 
@@ -431,7 +435,7 @@ pub fn version() -> &'static str {
 /// offers it, and its button wears a dot).
 pub fn auto_check(app: &mut crate::app::App, ctx: &egui::Context) {
     static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if cfg!(test) || !app.cfg.auto_update_check || DONE.load(std::sync::atomic::Ordering::Relaxed) {
+    if cfg!(test) || STORE || !app.cfg.auto_update_check || DONE.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
     let t = ctx.input(|i| i.time);

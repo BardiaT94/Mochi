@@ -69,6 +69,24 @@ button gets a dot and the ⋮ menu offers "Update to Mochi X.Y.Z". That download
 `certutil`, and "Restart to use" runs it with `/S /RUN` and closes Mochi. A copy unzipped
 from `mochi-windows.zip` is updated the same way, which installs it in the usual place.
 
+### Microsoft Store
+
+The Store copy is "Mochi File Manager" (Store ID 9NV0600NZ14X, publisher BardiaT94; the
+name "Mochi" was taken). It is an MSIX package, which the Store signs for free, so it
+installs without SmartScreen's warning; `MochiSetup.exe` on GitHub stays unsigned.
+
+- `packaging/windows/msix/AppxManifest.xml`: the package. Its identity
+  (`BardiaT94.MochiFileManager`, `CN=CEDD2F8C-0FF0-40FC-AB95-BBB2945ED936`) is the one
+  Partner Center gave the reserved name; the version is MOCHI_VERSION with a `.0`.
+- The program is built with the `store` feature (`mochi::STORE`): no own updater (the
+  Store updates it), and no "Default file manager" or font install, which the package's
+  sandbox would keep to itself (its registry and AppData writes are private).
+- `release.yml`: the `release` job lays out the package folder (artifact `msix-folder`,
+  with the software-OpenGL fallback and tile images from `assets/mochi.svg`); the `msix`
+  job packs it with the Windows SDK's MakeAppx into `Mochi-store.msix` (artifact
+  `Mochi-store-msix`). Each version is uploaded to Partner Center by hand as a new
+  submission.
+
 ### Software OpenGL fallback
 
 Mochi needs OpenGL 3. A PC without a GPU driver (a VM, Remote Desktop) only has OpenGL 1.1.

@@ -68,6 +68,8 @@
 !/packaging/*.metainfo.xml
 !/packaging/windows/
 !/packaging/windows/mochi.nsi
+!/packaging/windows/msix/
+!/packaging/windows/msix/AppxManifest.xml
 !/packaging/macos/
 !/packaging/macos/Info.plist
 

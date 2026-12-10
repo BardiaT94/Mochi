@@ -14,8 +14,9 @@ pub fn is_font(ext: &str) -> bool {
 
 /// Fonts fontconfig takes as they are, so Install is offered for them. Windows: a WOFF
 /// too, installed as the TTF or OTF inside it.
+/// The Store's build installs none: its package keeps them to itself.
 pub fn installable(ext: &str) -> bool {
-    matches!(ext, "ttf" | "otf" | "ttc" | "otc") || (cfg!(windows) && ext == "woff")
+    !crate::mochi::STORE && (matches!(ext, "ttf" | "otf" | "ttc" | "otc") || (cfg!(windows) && ext == "woff"))
 }
 
 /// Every one of `paths` a font file Install takes.

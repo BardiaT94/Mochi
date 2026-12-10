@@ -320,6 +320,10 @@ impl Updater {
 
     /// Ask GitHub for the latest release, on a thread.
     pub fn check(&self, ctx: &egui::Context) {
+        // The Store's build: the Store updates it.
+        if crate::mochi::STORE {
+            return;
+        }
         if self.busy() {
             return;
         }

@@ -3577,7 +3577,10 @@ fn options(app: &mut App, ctx: &egui::Context, st: &mut OptState) -> bool {
     // is installed by dragging it to Applications, Finder stays the file manager and the
     // Open and Save dialogs are its own.
     let mac_off = |o: Opt| cfg!(target_os = "macos") && matches!(o, Opt::Install | Opt::Picker | Opt::DefaultFm);
-    let all: Vec<usize> = rows.into_iter().filter(|&i| OPTS[i].0 != Opt::Install || !crate::install::installed_here()).filter(|&i| !(cfg!(windows) && OPTS[i].0 == Opt::Picker)).filter(|&i| !mac_off(OPTS[i].0)).collect();
+    // The Store's build: the Store updates it, and its sandbox keeps the default file
+    // manager's keys to itself.
+    let store_off = |o: Opt| crate::mochi::STORE && matches!(o, Opt::Updates | Opt::DefaultFm | Opt::Install);
+    let all: Vec<usize> = rows.into_iter().filter(|&i| OPTS[i].0 != Opt::Install || !crate::install::installed_here()).filter(|&i| !(cfg!(windows) && OPTS[i].0 == Opt::Picker)).filter(|&i| !mac_off(OPTS[i].0) && !store_off(OPTS[i].0)).collect();
     // A section's groups fold away, for as long as Maia runs; the keys walk the rows
     // still out, and a search finds every option, folded or not.
     let fold_id = Id::new("options folded");
