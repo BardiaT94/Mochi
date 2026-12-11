@@ -412,11 +412,10 @@ pub fn pill_r(r: Rect) -> CornerRadius {
     CornerRadius::same((r.height().min(r.width()) / 2.0).min(255.0) as u8)
 }
 
-/// The commands the palette offers: Maia's, less the recent-files ones Mochi left out
-/// (and bookmarks, but on Windows).
+/// The commands the palette offers: Maia's, less the recent-files ones Mochi left out.
 pub static COMMANDS: std::sync::LazyLock<Vec<crate::commands::Cmd>> = std::sync::LazyLock::new(|| {
     use crate::commands::Cmd;
-    crate::commands::ALL.iter().copied().filter(|c| !matches!(c, Cmd::Timeline | Cmd::ToggleRecents | Cmd::ToggleRecentsOnTop | Cmd::ToggleReadme) && (cfg!(windows) || *c != Cmd::ToggleBookmark) && !(STORE && *c == Cmd::CheckUpdates)).collect()
+    crate::commands::ALL.iter().copied().filter(|c| !matches!(c, Cmd::Timeline | Cmd::ToggleRecents | Cmd::ToggleRecentsOnTop | Cmd::ToggleReadme) && !(STORE && *c == Cmd::CheckUpdates)).collect()
 });
 
 /// The Microsoft Store's build (feature `store`): the Store keeps it up to date, and its

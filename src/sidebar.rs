@@ -467,9 +467,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             }
         };
         // Mochi: no Recents section.
-        // Mochi: no Bookmarks section; Windows has Maia's (pinned folders, as Explorer's
-        // Quick access).
-        #[cfg(windows)]
+        // Bookmarks: Maia's pinned folders.
         {
             let (files, marks) = CACHE.with(|c| {
                 let c = c.borrow();

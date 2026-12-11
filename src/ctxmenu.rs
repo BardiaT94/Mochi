@@ -252,8 +252,6 @@ pub fn build(app: &mut App, panel: u64, pos: Pos2, background: bool) -> Popup {
         }
         if !computer {
             items.push(Item::sep());
-            // Windows: bookmarks (pinned folders in the sidebar), as Maia has them.
-            #[cfg(windows)]
             items.push(Item::cmd(Cmd::ToggleBookmark));
             items.push(Item::cmd(Cmd::Properties));
         }
@@ -445,8 +443,7 @@ pub fn build(app: &mut App, panel: u64, pos: Pos2, background: bool) -> Popup {
         }
         items.push(Item::cmd(Cmd::DeletePermanent));
         items.push(Item::sep());
-        // Mochi: no Tags, bookmark or What's Using This entries (Windows: bookmarks).
-        #[cfg(windows)]
+        // Mochi: no Tags or What's Using This entries.
         if all_dirs {
             items.push(Item::cmd(Cmd::ToggleBookmark));
         }
@@ -516,13 +513,8 @@ pub fn build_place(panel: u64, path: PathBuf, bookmarked: bool, drive: Option<cr
         items.push(Item { id: "terminal_here".into(), label: "Open Terminal Here".into(), act: Act::Terminal(path.clone()), children: vec![] });
         items.push(Item::sep());
         items.push(place("copy_path", "Copy As Path", PlaceAct::CopyPath));
-        #[cfg(windows)]
-        {
-            items.push(Item::sep());
-            items.push(if bookmarked { place("unbookmark", "Remove Bookmark", PlaceAct::RemoveBookmark) } else { place("bookmark", "Add Bookmark", PlaceAct::AddBookmark) });
-        }
-        #[cfg(unix)]
-        let _ = bookmarked;
+        items.push(Item::sep());
+        items.push(if bookmarked { place("unbookmark", "Remove Bookmark", PlaceAct::RemoveBookmark) } else { place("bookmark", "Add Bookmark", PlaceAct::AddBookmark) });
         if let Some(uri) = network {
             items.push(Item::sep());
             items.push(Item { id: "disconnect".into(), label: "Disconnect".into(), act: Act::Disconnect(uri), children: vec![] });
