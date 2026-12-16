@@ -42,5 +42,7 @@
 	<string>Mochi shows and manages the files on network drives.</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Mochi asks Terminal to run commands you start from it.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>A program in Mochi's terminal, such as Claude Code's voice dictation, wants to use the microphone.</string>
 </dict>
 </plist>
