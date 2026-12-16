@@ -11507,11 +11507,14 @@ fn media_probes_stop_when_their_folder_is_left() {
     assert!(facts::get(&e).is_none());
     facts::flush(&egui::Context::default());
     let t0 = Instant::now();
-    while !pidf.exists() {
+    // The shell makes the file before it writes the pid: wait for a whole line.
+    let pid = loop {
+        if let Some(p) = std::fs::read_to_string(&pidf).ok().filter(|s| s.ends_with('\n')).and_then(|s| s.trim().parse::<i32>().ok()) {
+            break p;
+        }
         assert!(t0.elapsed() < Duration::from_secs(10), "probe started");
         std::thread::sleep(Duration::from_millis(10));
-    }
-    let pid = std::fs::read_to_string(&pidf).unwrap().trim().parse::<i32>().unwrap();
+    };
     facts::focus(vec![d.join("elsewhere")]);
     let t0 = Instant::now();
     while unsafe { crate::compat::sys::kill(pid, 0) } == 0 && std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z ")) {
