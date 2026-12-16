@@ -10799,6 +10799,20 @@ mod journeys {
         assert!(b.join("a2.txt").exists() && b.join("b.txt").exists());
         branch_menu_pick(&mut s, "Push");
         wait_until(&mut s, "pushed", 20, |s| toast_is(s, "Pushed 1 commit to origin/main"));
+        // Changed but not committed: Push says so and opens the Changes page.
+        std::fs::write(b.join("b.txt"), "edited\n").unwrap();
+        crate::gitstatus::rescan(&b);
+        s.app.toast = None;
+        branch_menu_pick(&mut s, "Push");
+        wait_until(&mut s, "told", 20, |s| matches!(s.app.popup, Popup::Choose { .. }));
+        s.idle(3);
+        assert!(some_text(&s, "Nothing to push yet: 1 file has changes that aren't committed") && some_text(&s, "Open Changes"));
+        look(&mut s, "push uncommitted");
+        s.shot("push-uncommitted");
+        s.click_text("Open Changes");
+        wait_until(&mut s, "changes page", 10, |s| s.app.panels.get(&s.app.active).and_then(|p| p.inspector.as_ref()).and_then(|i| i.git.as_ref()).is_some_and(|h| h.changes().open));
+        g(&b, &["checkout", "-q", "--", "b.txt"]);
+        crate::gitstatus::rescan(&b);
         // A new branch: Push becomes Publish.
         g(&b, &["switch", "-q", "-c", "topic"]);
         crate::gitstatus::rescan(&b);

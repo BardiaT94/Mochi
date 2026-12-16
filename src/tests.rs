@@ -6648,7 +6648,13 @@ fn fetch_pull_and_push() {
     };
     commit(&a, "a.txt", "from a\n", "A's work");
     assert_eq!(run(&a, &Op::Push(false)).unwrap(), "Pushed 1 commit to origin/main");
-    assert_eq!(run(&a, &Op::Push(false)).unwrap(), "Nothing to push");
+    assert_eq!(run(&a, &Op::Push(false)).unwrap(), "Nothing to push: main is up to date with origin/main");
+    // Changed but not committed: nothing goes, and the app is told how many files.
+    touch(&a.join("a.txt"), "changed\n");
+    touch(&a.join("new.txt"), "new\n");
+    assert_eq!(run(&a, &Op::Push(false)).unwrap_err(), format!("{}2", crate::gitsync::UNCOMMITTED));
+    git(&a, &["checkout", "-q", "--", "a.txt"]);
+    std::fs::remove_file(a.join("new.txt")).unwrap();
     assert_eq!(run(&b, &Op::Fetch).unwrap(), "Fetched: 1 commit to pull");
     assert_eq!(run(&b, &Op::Pull(None)).unwrap(), "Pulled 1 commit");
     assert!(b.join("a.txt").exists());

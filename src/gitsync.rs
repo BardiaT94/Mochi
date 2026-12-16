@@ -11,6 +11,9 @@ use std::time::Duration;
 pub const DIVERGED: &str = "\u{1}diverged";
 /// A push the remote refused: it has commits this branch doesn't.
 pub const BEHIND: &str = "\u{1}behind";
+/// A push with no commits to send while files are changed but not committed: the app
+/// offers the Changes page. Followed by how many files.
+pub const UNCOMMITTED: &str = "\u{1}uncommitted:";
 /// A merge, rebase, cherry-pick or revert that stopped at conflicts: the app opens the
 /// Changes page.
 pub const CONFLICTS: &str = "\u{1}conflicts";
@@ -132,6 +135,13 @@ pub fn push(root: &Path, force: bool) -> Result<String, String> {
         return Ok(format!("Published {b} to {remote}"));
     };
     let ahead = counts(root).map(|c| c.0);
+    // Push sends commits only: changed files that aren't committed yet go nowhere.
+    if !force && ahead == Some(0) {
+        let n = exec(root, &["status", "--porcelain", "--untracked-files=normal", "--ignored=no"], QUICK).map_or(0, |s| s.lines().filter(|l| !l.trim().is_empty()).count());
+        if n > 0 {
+            return Err(format!("{UNCOMMITTED}{n}"));
+        }
+    }
     let args: &[&str] = if force { &["push", "--quiet", "--force-with-lease"] } else { &["push", "--quiet"] };
     if let Err(e) = exec(root, args, SLOW) {
         let l = e.to_lowercase();
@@ -145,7 +155,7 @@ pub fn push(root: &Path, force: bool) -> Result<String, String> {
     }
     Ok(match (force, ahead) {
         (true, _) => format!("Pushed, replacing {up}"),
-        (false, Some(0)) => "Nothing to push".into(),
+        (false, Some(0)) => format!("Nothing to push: {b} is up to date with {up}"),
         (false, Some(n)) => format!("Pushed {} to {up}", commits(n)),
         (false, None) => format!("Pushed to {up}"),
     })
