@@ -10799,20 +10799,35 @@ mod journeys {
         assert!(b.join("a2.txt").exists() && b.join("b.txt").exists());
         branch_menu_pick(&mut s, "Push");
         wait_until(&mut s, "pushed", 20, |s| toast_is(s, "Pushed 1 commit to origin/main"));
-        // Changed but not committed: Push says so and opens the Changes page.
+        // Changed but not committed: Push asks for a message, commits and pushes.
         std::fs::write(b.join("b.txt"), "edited\n").unwrap();
         crate::gitstatus::rescan(&b);
         s.app.toast = None;
         branch_menu_pick(&mut s, "Push");
-        wait_until(&mut s, "told", 20, |s| matches!(s.app.popup, Popup::Choose { .. }));
+        wait_until(&mut s, "asked", 20, |s| matches!(s.app.popup, Popup::Prompt { .. }));
         s.idle(3);
-        assert!(some_text(&s, "Nothing to push yet: 1 file has changes that aren't committed") && some_text(&s, "Open Changes"));
-        look(&mut s, "push uncommitted");
-        s.shot("push-uncommitted");
-        s.click_text("Open Changes");
-        wait_until(&mut s, "changes page", 10, |s| s.app.panels.get(&s.app.active).and_then(|p| p.inspector.as_ref()).and_then(|i| i.git.as_ref()).is_some_and(|h| h.changes().open));
-        g(&b, &["checkout", "-q", "--", "b.txt"]);
+        assert!(some_text(&s, "Commit and push"));
+        s.act("text Edit b");
+        s.idle(2);
+        look(&mut s, "commit and push");
+        s.shot("commit-and-push");
+        s.act("key Enter");
+        wait_until(&mut s, "committed and pushed", 20, |s| s.app.toast.as_ref().is_some_and(|t| t.0.ends_with(" · Pushed 1 commit to origin/main")));
+        assert_eq!(crate::gitsync::changed(&b), 0);
+        // Commit alone, from the menu.
+        std::fs::write(b.join("b.txt"), "edited again\n").unwrap();
         crate::gitstatus::rescan(&b);
+        s.app.toast = None;
+        branch_menu_pick(&mut s, "Commit…");
+        wait_until(&mut s, "asked", 20, |s| matches!(s.app.popup, Popup::Prompt { .. }));
+        s.idle(2);
+        s.act("text Edit b again");
+        s.idle(1);
+        s.shot("commit-only");
+        s.act("key Enter");
+        wait_until(&mut s, "committed", 20, |s| s.app.toast.as_ref().is_some_and(|t| t.0.starts_with("Committed ") && !t.0.contains("Pushed")));
+        branch_menu_pick(&mut s, "Push");
+        wait_until(&mut s, "pushed", 20, |s| toast_is(s, "Pushed 1 commit to origin/main"));
         // A new branch: Push becomes Publish.
         g(&b, &["switch", "-q", "-c", "topic"]);
         crate::gitstatus::rescan(&b);

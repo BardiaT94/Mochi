@@ -12,7 +12,7 @@ pub const DIVERGED: &str = "\u{1}diverged";
 /// A push the remote refused: it has commits this branch doesn't.
 pub const BEHIND: &str = "\u{1}behind";
 /// A push with no commits to send while files are changed but not committed: the app
-/// offers the Changes page. Followed by how many files.
+/// asks for a message to commit them all and push. Followed by how many files.
 pub const UNCOMMITTED: &str = "\u{1}uncommitted:";
 /// A merge, rebase, cherry-pick or revert that stopped at conflicts: the app opens the
 /// Changes page.
@@ -135,12 +135,11 @@ pub fn push(root: &Path, force: bool) -> Result<String, String> {
         return Ok(format!("Published {b} to {remote}"));
     };
     let ahead = counts(root).map(|c| c.0);
-    // Push sends commits only: changed files that aren't committed yet go nowhere.
-    if !force && ahead == Some(0) {
-        let n = exec(root, &["status", "--porcelain", "--untracked-files=normal", "--ignored=no"], QUICK).map_or(0, |s| s.lines().filter(|l| !l.trim().is_empty()).count());
-        if n > 0 {
-            return Err(format!("{UNCOMMITTED}{n}"));
-        }
+    // Push sends commits only. With none to send, changed files are offered a commit;
+    // with some, they go and what isn't committed is mentioned.
+    let loose = if force { 0 } else { changed(root) };
+    if ahead == Some(0) && loose > 0 {
+        return Err(format!("{UNCOMMITTED}{loose}"));
     }
     let args: &[&str] = if force { &["push", "--quiet", "--force-with-lease"] } else { &["push", "--quiet"] };
     if let Err(e) = exec(root, args, SLOW) {
@@ -153,12 +152,22 @@ pub fn push(root: &Path, force: bool) -> Result<String, String> {
         }
         return Err(explain(&e));
     }
-    Ok(match (force, ahead) {
+    let said = match (force, ahead) {
         (true, _) => format!("Pushed, replacing {up}"),
         (false, Some(0)) => format!("Nothing to push: {b} is up to date with {up}"),
         (false, Some(n)) => format!("Pushed {} to {up}", commits(n)),
         (false, None) => format!("Pushed to {up}"),
+    };
+    Ok(match loose {
+        0 => said,
+        1 => format!("{said} · 1 changed file not committed"),
+        n => format!("{said} · {n} changed files not committed"),
     })
+}
+
+/// Files changed, added or deleted and not committed (ignored ones left out).
+pub fn changed(root: &Path) -> usize {
+    exec(root, &["status", "--porcelain", "--untracked-files=normal", "--ignored=no"], QUICK).map_or(0, |s| s.lines().filter(|l| !l.trim().is_empty()).count())
 }
 
 /// The files git names, one to a line under its message, as "a.txt, b.txt and 3 more".

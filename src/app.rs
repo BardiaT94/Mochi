@@ -1667,16 +1667,8 @@ impl App {
                     self.popup = Popup::Choose { msg: format!("{name} has commits no other branch has"), sub: "Deleting it anyway leaves them findable only by their hash, until git cleans up.".into(), choices };
                 }
                 Err(e) if e.starts_with(UNCOMMITTED) => {
-                    let n: usize = e[UNCOMMITTED.len()..].parse().unwrap_or(1);
-                    let here = crate::gitstatus::repo_for(&self.tab().path).is_some_and(|r| r.root == root);
-                    let open: Option<Box<dyn FnOnce(&mut App)>> = Some(Box::new(move |app: &mut App| {
-                        if !here {
-                            app.actions.push(Action::NewTab { panel: app.active, path: root, select: None, focus: true });
-                        }
-                        app.actions.push(Action::Cmd(Cmd::GitChanges));
-                    }));
-                    let what = if n == 1 { "1 file has changes".to_string() } else { format!("{n} files have changes") };
-                    self.popup = Popup::Choose { msg: format!("Nothing to push yet: {what} that aren't committed"), sub: "Push sends commits only. Commit the changes on the Changes page, then push.".into(), choices: vec![("Open Changes".to_string(), false, open)] };
+                    let n = e[UNCOMMITTED.len()..].parse().ok();
+                    self.popup = crate::popups::commit_prompt(root, true, n);
                 }
                 Err(e) if e == CONFLICTS => {
                     self.toast("Stopped at conflicts: settle them on the Changes page");

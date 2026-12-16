@@ -6640,7 +6640,7 @@ fn sync_fixture(name: &str) -> (PathBuf, PathBuf, PathBuf) {
 fn fetch_pull_and_push() {
     use crate::gitsync::{BEHIND, DIVERGED};
     use crate::gitwork::{Op, run};
-    let (d, a, b) = sync_fixture("sync");
+    let (d, a, b) = sync_fixture("gitsync");
     let commit = |at: &Path, file: &str, text: &str, msg: &str| {
         touch(&at.join(file), text);
         git(at, &["add", "-A"]);
@@ -6649,12 +6649,6 @@ fn fetch_pull_and_push() {
     commit(&a, "a.txt", "from a\n", "A's work");
     assert_eq!(run(&a, &Op::Push(false)).unwrap(), "Pushed 1 commit to origin/main");
     assert_eq!(run(&a, &Op::Push(false)).unwrap(), "Nothing to push: main is up to date with origin/main");
-    // Changed but not committed: nothing goes, and the app is told how many files.
-    touch(&a.join("a.txt"), "changed\n");
-    touch(&a.join("new.txt"), "new\n");
-    assert_eq!(run(&a, &Op::Push(false)).unwrap_err(), format!("{}2", crate::gitsync::UNCOMMITTED));
-    git(&a, &["checkout", "-q", "--", "a.txt"]);
-    std::fs::remove_file(a.join("new.txt")).unwrap();
     assert_eq!(run(&b, &Op::Fetch).unwrap(), "Fetched: 1 commit to pull");
     assert_eq!(run(&b, &Op::Pull(None)).unwrap(), "Pulled 1 commit");
     assert!(b.join("a.txt").exists());
@@ -6681,6 +6675,22 @@ fn fetch_pull_and_push() {
     git(&a, &["commit", "-q", "--amend", "-m", "A again, reworded"]);
     assert_eq!(run(&a, &Op::Push(false)).unwrap_err(), BEHIND);
     assert_eq!(run(&a, &Op::Push(true)).unwrap(), "Pushed, replacing origin/main");
+    // Changed but not committed: nothing goes, and the app is told how many files;
+    // Commit and push sends them in one commit.
+    touch(&a.join("a.txt"), "changed\n");
+    touch(&a.join("new.txt"), "new\n");
+    assert_eq!(run(&a, &Op::Push(false)).unwrap_err(), format!("{}2", crate::gitsync::UNCOMMITTED));
+    assert_eq!(run(&a, &Op::CommitAll { summary: " ".into(), push: true }).unwrap_err(), "Write a commit message first");
+    let r = run(&a, &Op::CommitAll { summary: "Both files".into(), push: true }).unwrap();
+    assert!(r.starts_with("Committed ") && r.ends_with(" · Pushed 1 commit to origin/main"), "{r}");
+    assert_eq!(crate::gitsync::changed(&a), 0);
+    // Commit alone: nothing leaves; Push then sends it and names what is left over.
+    touch(&a.join("new.txt"), "newer\n");
+    assert!(run(&a, &Op::CommitAll { summary: "Newer".into(), push: false }).unwrap().starts_with("Committed "));
+    assert_eq!(run(&a, &Op::CommitAll { summary: "Again".into(), push: false }).unwrap_err(), "Nothing to commit: no file has changed");
+    touch(&a.join("left.txt"), "left\n");
+    assert_eq!(run(&a, &Op::Push(false)).unwrap(), "Pushed 1 commit to origin/main · 1 changed file not committed");
+    std::fs::remove_file(a.join("left.txt")).unwrap();
     // A new branch has no upstream: Push publishes it, Pull says why it can't.
     git(&a, &["switch", "-q", "-c", "topic"]);
     assert_eq!(run(&a, &Op::Pull(None)).unwrap_err(), "topic doesn't track a remote branch yet. Push publishes it.");

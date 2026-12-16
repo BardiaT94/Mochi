@@ -4280,7 +4280,9 @@ fn prompt(app: &mut App, ctx: &egui::Context, title: &str, text: &mut String, on
     }
     let mut cancel = false;
     centered(ctx, "prompt", 420.0, &pal, |ui| {
-        dialog_title(ui, title, None, &pal);
+        // A second line under the title says more.
+        let (head, sub) = title.split_once('\n').map_or((title, None), |(h, s)| (h, Some(s)));
+        dialog_title(ui, head, sub, &pal);
         ui.add_space(8.0);
         let r = ui.add(egui::TextEdit::singleline(text).desired_width(f32::INFINITY));
         r.request_focus();
@@ -7139,6 +7141,7 @@ fn git_file_menu(app: &mut App, ctx: &egui::Context, panel: u64, file: usize, po
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum BranchItem {
     History,
+    Commit,
     Pull,
     Push,
     Fetch,
@@ -7154,6 +7157,9 @@ fn branch_items(r: Option<&crate::gitwork::Refs>) -> (Vec<BranchItem>, Vec<(usiz
     let mut v = vec![BranchItem::History];
     let mut heads = vec![];
     let Some(r) = r else { return (v, heads) };
+    if r.local.iter().any(|b| b.current) {
+        v.push(BranchItem::Commit);
+    }
     // With somewhere to send to and get from, and a branch to do it for.
     if !r.remotes.is_empty() && r.local.iter().any(|b| b.current) {
         v.extend([BranchItem::Pull, BranchItem::Push, BranchItem::Fetch]);
@@ -7278,6 +7284,7 @@ fn branch_menu(app: &mut App, ctx: &egui::Context, st: &mut BranchState) -> bool
                 let x = r.left() + 10.0;
                 let (label, right): (String, Option<String>) = match (*it, &refs) {
                     (BranchItem::History, _) => ((if history { "Close history" } else { "History" }).into(), None),
+                    (BranchItem::Commit, _) => ("Commit…".into(), None),
                     (BranchItem::Pull, _) => ("Pull".into(), None),
                     (BranchItem::Push, Some(r)) => ((if r.local.iter().any(|b| b.current && b.upstream.is_empty()) { "Publish branch" } else { "Push" }).into(), None),
                     (BranchItem::Fetch, _) => ("Fetch".into(), None),
@@ -7362,6 +7369,7 @@ fn branch_menu(app: &mut App, ctx: &egui::Context, st: &mut BranchState) -> bool
                 _ => app.actions.push(Action::Cmd(Cmd::GitHistory)),
             }
         }
+        (BranchItem::Commit, _) => app.popup = commit_prompt(root, false, None),
         (BranchItem::Pull, _) => start(app, crate::gitwork::Op::Pull(None), "Couldn't pull".into()),
         (BranchItem::Push, _) => start(app, crate::gitwork::Op::Push(false), "Couldn't push".into()),
         (BranchItem::Fetch, _) => start(app, crate::gitwork::Op::Fetch, "Couldn't fetch".into()),
@@ -7394,6 +7402,30 @@ fn branch_menu(app: &mut App, ctx: &egui::Context, st: &mut BranchState) -> bool
         _ => {}
     }
     false
+}
+
+/// Asks for a message, then commits every change (and pushes, when asked). `n` is how
+/// many files changed, when known.
+pub fn commit_prompt(root: PathBuf, push: bool, n: Option<usize>) -> Popup {
+    let files = match n {
+        Some(1) => "the 1 changed file".to_string(),
+        Some(n) => format!("all {n} changed files"),
+        None => "every changed file".to_string(),
+    };
+    let title = if push { format!("Commit and push\nPuts {files} into one commit and pushes it. Write a short message about the change:") } else { format!("Commit\nPuts {files} into one commit. Write a short message about the change:") };
+    Popup::prompt(
+        &title,
+        String::new(),
+        Box::new(move |app, msg| {
+            let msg = msg.trim().to_string();
+            if msg.is_empty() {
+                app.toast("Nothing committed: the message was empty");
+                return;
+            }
+            let title = if push { "Couldn't commit and push" } else { "Couldn't commit" };
+            crate::gitwork::start(&app.ctx, &root, crate::gitwork::Op::CommitAll { summary: msg, push }, title.into());
+        }),
+    )
 }
 
 /// One stash's menu: apply it, apply and drop it, or drop it (after asking).

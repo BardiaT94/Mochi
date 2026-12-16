@@ -491,6 +491,8 @@ pub enum Op {
     /// trash).
     Discard(Change),
     Commit { summary: String, body: String, amend: bool },
+    /// Every change staged and committed with one message, then pushed when asked.
+    CommitAll { summary: String, push: bool },
     Switch(String),
     /// A new branch from HEAD, switched to.
     Create(String),
@@ -736,6 +738,25 @@ pub fn run(root: &Path, op: &Op) -> Result<String, String> {
             let h = read(root, &["log", "-1", "--format=%h", "HEAD", "--"], 4096).map(|o| String::from_utf8_lossy(&o).trim().to_string()).unwrap_or_default();
             Ok(format!("{} {h}", if *amend { "Amended" } else { "Committed" }))
         }
+        Op::CommitAll { summary, push } => {
+            if summary.trim().is_empty() {
+                return Err("Write a commit message first".into());
+            }
+            exec(root, &["add", "-A"], None, quick)?;
+            let c = match run(root, &Op::Commit { summary: summary.clone(), body: String::new(), amend: false }) {
+                Err(e) if e == "Nothing is staged" => return Err("Nothing to commit: no file has changed".into()),
+                r => r?,
+            };
+            if !*push {
+                return Ok(c);
+            }
+            match crate::gitsync::push(root, false) {
+                Ok(p) => Ok(format!("{c} · {p}")),
+                // The commit stays; what the push needs is asked or said as for Push.
+                Err(e) if e.starts_with('\u{1}') => Err(e),
+                Err(e) => Err(format!("{c}, but the push failed: {e}")),
+            }
+        }
         Op::Switch(b) => exec(root, &["switch", "-q", "--no-guess", b], None, quick).map(|_| format!("Switched to {b}")),
         Op::Create(b) => {
             let b = ref_name(root, b, false)?;
@@ -841,7 +862,8 @@ pub fn start(ctx: &egui::Context, root: &Path, op: Op, title: String) {
     let doing = match &op {
         Op::Fetch => Some("Fetching…"),
         Op::Pull(_) => Some("Pulling…"),
-        Op::Push(_) => Some("Pushing…"),
+        Op::Push(_) | Op::CommitAll { push: true, .. } => Some("Pushing…"),
+        Op::CommitAll { .. } => Some("Committing…"),
         Op::Merge(_) => Some("Merging…"),
         _ => None,
     };
