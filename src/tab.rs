@@ -1090,8 +1090,9 @@ impl Tab {
         };
         // Filters that apply to every row (top level and tree children).
         let row_ok = |e: &Entry| -> bool {
-            // Mochi: a search through the subfolders finds folders too.
-            if e.is_dir && (!show_folders || flatten && fq.is_empty()) || !e.is_dir && !show_files {
+            // Mochi: a search through the subfolders finds folders too, by their names (a
+            // size or a date alone finds files: a folder's size is known only sometimes).
+            if e.is_dir && (!show_folders || flatten && fq.name.trim().is_empty()) || !e.is_dir && !show_files {
                 return false;
             }
             // A folder stays when something below it changed.

@@ -2418,8 +2418,12 @@ fn image_view(ui: &mut Ui, body: Rect, e: &Entry, ins: &mut Inspector, env: &mut
         let d = (r.height() - 8.0).max(8.0);
         let gap = 4.0;
         let n = palette.len();
-        let pill = Rect::from_min_size(pos2(body.left() + 8.0, r.top()), vec2(n as f32 * (d + gap) - gap + 8.0, r.height()));
-        if pill.right() + 8.0 < r.left() {
+        let mut pill = Rect::from_min_size(pos2(body.left() + 8.0, r.top()), vec2(n as f32 * (d + gap) - gap + 8.0, r.height()));
+        // Mochi: no room beside the size (a narrow preview): on a row of its own above it.
+        if pill.right() + 8.0 >= r.left() {
+            pill = pill.translate(vec2(0.0, -(r.height() + 4.0)));
+        }
+        if pill.right() + 8.0 < body.right() {
             ui.painter().rect_filled(pill, CornerRadius::same(4), pal.raised.gamma_multiply(0.9));
             for (i, (c, share)) in palette.iter().enumerate() {
                 let sr = Rect::from_min_size(pos2(pill.left() + 4.0 + i as f32 * (d + gap), pill.center().y - d / 2.0), vec2(d, d));
@@ -2646,7 +2650,10 @@ fn media_view(ui: &mut Ui, body: Rect, e: &Entry, v: &mut MediaView, env: &mut E
             }
         }
     }
-    let bar_h = 40.0;
+    // Mochi: a narrow preview (Mochi's own width) gives the seek bar a row of its own
+    // above the buttons, where it would have no room between them and the time.
+    let narrow = body.width() - 16.0 < 240.0;
+    let bar_h = if narrow { 64.0 } else { 40.0 };
     let stage = Rect::from_min_max(body.min + vec2(10.0, 10.0), pos2(body.right() - 10.0, body.bottom() - bar_h - 6.0));
     let ppp = ctx.pixels_per_point();
     if p.video.is_some() {
@@ -2703,7 +2710,8 @@ fn media_view(ui: &mut Ui, body: Rect, e: &Entry, v: &mut MediaView, env: &mut E
         theme::paint_symbol(ui.painter(), r.shrink(5.0), icon, pal.text);
         resp.on_hover_text(tip).clicked()
     };
-    let play_r = Rect::from_min_size(pos2(bar.left() + 4.0, bar.center().y - 14.0), vec2(28.0, 28.0));
+    let cy = if narrow { bar.bottom() - 20.0 } else { bar.center().y };
+    let play_r = Rect::from_min_size(pos2(bar.left() + 4.0, cy - 14.0), vec2(28.0, 28.0));
     if btn(ui, play_r, if pl.playing() { "pause" } else { "play" }, if pl.playing() { "Pause" } else { "Play" }, "media-play") {
         pl.toggle();
     }
@@ -2715,14 +2723,18 @@ fn media_view(ui: &mut Ui, body: Rect, e: &Entry, v: &mut MediaView, env: &mut E
     let time = format!("{} / {}", crate::media::fmt_time(pl.position()), crate::media::fmt_time(pl.duration));
     let tg = ui.painter().layout_no_wrap(time, FontId::proportional(11.5), pal.text_dim);
     let tx = bar.right() - tg.size().x - 10.0;
-    ui.painter().galley(pos2(tx, bar.center().y - tg.size().y / 2.0), tg, pal.text_dim);
-    let track = Rect::from_min_max(pos2(mute_r.right() + 10.0, bar.center().y - 2.0), pos2(tx - 12.0, bar.center().y + 2.0));
+    ui.painter().galley(pos2(tx, cy - tg.size().y / 2.0), tg, pal.text_dim);
+    let track = if narrow {
+        Rect::from_min_max(pos2(bar.left() + 12.0, bar.top() + 10.0), pos2(bar.right() - 12.0, bar.top() + 14.0))
+    } else {
+        Rect::from_min_max(pos2(mute_r.right() + 10.0, bar.center().y - 2.0), pos2(tx - 12.0, bar.center().y + 2.0))
+    };
     if track.width() > 20.0 {
         let frac = if pl.duration > 0.0 { (pl.position() / pl.duration).clamp(0.0, 1.0) as f32 } else { 0.0 };
         ui.painter().rect_filled(track, CornerRadius::same(2), pal.border);
         ui.painter().rect_filled(Rect::from_min_size(track.min, vec2(track.width() * frac, track.height())), CornerRadius::same(2), pal.accent);
         ui.painter().circle_filled(pos2(track.left() + track.width() * frac, track.center().y), 5.0, pal.accent);
-        let hit = track.expand2(vec2(6.0, 10.0));
+        let hit = track.expand2(vec2(6.0, if narrow { 8.0 } else { 10.0 }));
         let resp = ui.interact(hit, egui::Id::new(("media-seek", &v.path)), Sense::click_and_drag());
         crate::ui::note_control(ui, hit, "seek bar");
         if resp.clicked() || resp.drag_stopped() {

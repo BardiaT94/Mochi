@@ -662,14 +662,15 @@ impl Sim {
         let app = App::new(&ctx, vec![path.to_path_buf()]);
         let shots = std::env::var_os("MAIA_SIM_SHOTS").map(|d| Box::new(Shots { dir: PathBuf::from(d), textures: Default::default(), prims: vec![] }));
         let mut s = Sim { ctx, app, size, ppp: 1.6, time: 0.0, pointer: pos2(-10.0, -10.0), mods: egui::Modifiers::NONE, frame_ms: vec![], log: VecDeque::new(), check_overlap: false, check_popup_overlap: false, slow: vec![], popup_checks: Default::default(), texts: vec![], text_colors: vec![], shots, repaint: std::time::Duration::MAX, copied: vec![] };
-        // Mochi: the journeys were written for Maia's start, with the preview closed and
-        // typing filtering; Mochi's own journey (`mochi_header_search_and_menus`) turns
-        // its defaults back on.
+        // Mochi: the journeys were written for Maia's start, with the preview closed (and
+        // as wide as Maia's, 42 %) and typing filtering; Mochi's own journey
+        // (`mochi_header_search_and_menus`) turns its defaults back on.
         for p in s.app.panels.values_mut() {
             p.inspector = None;
         }
         s.app.cfg.char_key_action = crate::config::CharKeyAction::TriggerHotkey;
         s.app.cfg.search_subfolders = false;
+        s.app.cfg.preview_ratio = 0.42;
         // MAIA_SIM_LOOK=FONT,SPACING runs a session at another font size and Spacing.
         if let Some((f, sp)) = std::env::var("MAIA_SIM_LOOK").ok().and_then(|v| v.split_once(',').and_then(|(f, sp)| Some((f.trim().parse().ok()?, sp.trim().parse().ok()?)))) {
             s.app.cfg.font_size = f;
@@ -3920,14 +3921,10 @@ mod journeys {
         assert_eq!(s.copied.last().map(String::as_str), Some(file.to_str().unwrap()), "the path as it is");
         let short = crate::popups::home_short(&file);
         assert!(short.starts_with("~/") && toast_is(&s, &format!("Copied {short}")), "said from home: {:?}", s.app.toast);
-        // The quoted form, from Copy as.
-        s.act(&format!("click {:.0} {:.0} right", r.center().x, r.center().y));
+        // The quoted form: Mochi keeps it off the menu, on its key.
+        s.act("key ctrl+shift+c");
         s.settle();
-        s.click_text("Copy as");
-        s.settle();
-        s.click_text("Copy As Path");
-        s.settle();
-        assert_eq!(s.copied.last().cloned(), Some(crate::clipboard::quote_if_needed(file.to_str().unwrap())), "quoted under Copy as");
+        assert_eq!(s.copied.last().cloned(), Some(crate::clipboard::quote_if_needed(file.to_str().unwrap())), "quoted by Ctrl+Shift+C");
         assert_ne!(s.copied.last().map(String::as_str), Some(file.to_str().unwrap()), "a name with a space is quoted there");
         // Properties: the location copies the folder.
         s.cmd(Properties);
@@ -4978,8 +4975,9 @@ mod journeys {
         }
         let home = fixture("tabs");
         let mut s = Sim::new(&home.join("Music"), vec2(1280.0, 800.0));
-        // Bookmark Music, go elsewhere, come back from the sidebar.
-        s.act("key ctrl+d");
+        // Bookmark Music, go elsewhere, come back from the sidebar. (Mochi: Toggle Bookmark
+        // has no key.)
+        s.cmd(ToggleBookmark);
         s.settle();
         assert!(s.app.ud.bookmarks.contains(&home.join("Music")), "bookmarked");
         go(&mut s, &home.join("Code"));
@@ -4989,9 +4987,9 @@ mod journeys {
         s.act(&format!("click {:.0} {:.0}", side.x, side.y));
         s.settle();
         assert_eq!(s.tab().path, home.join("Music"), "the sidebar bookmark navigates");
-        s.act("key ctrl+d");
+        s.cmd(ToggleBookmark);
         s.settle();
-        assert!(!s.app.ud.bookmarks.contains(&home.join("Music")), "Ctrl+D again removes it");
+        assert!(!s.app.ud.bookmarks.contains(&home.join("Music")), "again removes it");
         // Tabs.
         let tabs = |s: &Sim| s.app.panels[&s.app.active].tabs.len();
         let active = |s: &Sim| s.app.panels[&s.app.active].active;
@@ -5175,6 +5173,7 @@ mod journeys {
         let d = media_fixture("previews");
         std::fs::write(d.join("main.rs"), "// demo\nfn main() {\n    let x: u32 = 42;\n    println!(\"{x}\");\n}\n").unwrap();
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
+        s.app.cfg.preview_ratio = 0.18; // Mochi's own preview width
         s.cmd(ToggleInspector);
         // Code.
         select_path(&mut s, &d.join("main.rs"));
@@ -5911,7 +5910,11 @@ mod journeys {
     /// Tags from the context menu: a colour on two files (dots beside their names), the
     /// check mark that takes it off again, a new tag by name, and the list filtered by
     /// tag, in every view.
+    /// Mochi: the menu has no Tags (a choice, see overlay/REFRESH.md), so this journey is
+    /// ignored; tags made elsewhere are still shown, grouped and sorted
+    /// (`tags_in_the_sidebar_column_and_everywhere`).
     #[test]
+    #[ignore = "Mochi has no Tags menu"]
     fn tags_and_colour_labels() {
         if !sandboxed() {
             return;
@@ -7077,9 +7080,9 @@ mod journeys {
             let sum = sum.clone();
             std::sync::Arc::new(move |url: &str, to: Option<&Path>| {
                 let body = if url.contains("api.github.com") {
-                    br#"{"tag_name":"v9.9.9","body":"New themes.","assets":[{"name":"maia-linux-x86_64","browser_download_url":"https://github.com/yappologistic/Maia/releases/download/v9.9.9/maia-linux-x86_64"},{"name":"maia-linux-x86_64.sha256","browser_download_url":"https://github.com/yappologistic/Maia/releases/download/v9.9.9/maia-linux-x86_64.sha256"}]}"#.to_vec()
+                    br#"{"tag_name":"v9.9.9","body":"New themes.","assets":[{"name":"mochi-linux-x86_64","browser_download_url":"https://github.com/BardiaT94/Mochi/releases/download/v9.9.9/mochi-linux-x86_64"},{"name":"mochi-linux-x86_64.sha256","browser_download_url":"https://github.com/BardiaT94/Mochi/releases/download/v9.9.9/mochi-linux-x86_64.sha256"}]}"#.to_vec()
                 } else if url.ends_with(".sha256") {
-                    format!("{sum}  maia-linux-x86_64").into_bytes()
+                    format!("{sum}  mochi-linux-x86_64").into_bytes()
                 } else {
                     bin_bytes.clone()
                 };
@@ -7144,12 +7147,12 @@ mod journeys {
             std::sync::Arc::new(move |url: &str, to: Option<&Path>| {
                 let name = url.rsplit('/').next().unwrap_or("").to_string();
                 let body = if url.contains("api.github.com") {
-                    let assets: Vec<String> = ["maia-linux-x86_64", "maia-linux-x86_64.sha256", &deb, &app, "SHA256SUMS"].iter().map(|n| format!(r#"{{"name":"{n}","browser_download_url":"https://github.com/yappologistic/Maia/releases/download/v9.9.9/{n}"}}"#)).collect();
+                    let assets: Vec<String> = ["mochi-linux-x86_64", "mochi-linux-x86_64.sha256", &deb, &app, "SHA256SUMS"].iter().map(|n| format!(r#"{{"name":"{n}","browser_download_url":"https://github.com/BardiaT94/Mochi/releases/download/v9.9.9/{n}"}}"#)).collect();
                     format!(r#"{{"tag_name":"v9.9.9","body":"New themes.","assets":[{}]}}"#, assets.join(",")).into_bytes()
                 } else if name == "SHA256SUMS" {
                     sums.clone().into_bytes()
                 } else if name.ends_with(".sha256") {
-                    format!("{sum}  maia-linux-x86_64").into_bytes()
+                    format!("{sum}  mochi-linux-x86_64").into_bytes()
                 } else if name == deb {
                     deb_bytes.clone()
                 } else if name == app {
@@ -8144,7 +8147,7 @@ mod journeys {
         wait_until(&mut s, "discarded", 10, |s| !changes(s).busy && !changes(s).unstaged.contains(&"README.md".to_string()));
         assert_eq!(std::fs::read_to_string(repo.join("README.md")).unwrap(), "# Project
 ");
-        assert!(git_out(&repo, &["stash", "list"]).contains("Discarded in Maia: README.md"));
+        assert!(git_out(&repo, &["stash", "list"]).contains("Discarded in Mochi: README.md"));
         row_control(&mut s, "notes.md", 0, "discard file");
         s.click_text("Move to Trash");
         wait_until(&mut s, "trashed", 10, |s| !changes(s).busy && !changes(s).unstaged.contains(&"notes.md".to_string()));
@@ -8340,8 +8343,8 @@ mod journeys {
         for t in ["Pull", "Push", "Fetch"] {
             assert!(s.texts.iter().any(|(_, x)| x == t), "{t:?} in the menu: there is a remote");
         }
-        // By keyboard: down past History, Pull, Push and Fetch to docs, Enter.
-        let at = 4 + r.local.iter().position(|b| b.name == "docs").unwrap();
+        // By keyboard: down past History, Commit (Mochi), Pull, Push and Fetch to docs, Enter.
+        let at = 5 + r.local.iter().position(|b| b.name == "docs").unwrap();
         for _ in 0..at {
             s.act("key ArrowDown");
         }
@@ -8583,7 +8586,7 @@ mod journeys {
         wait_until(&mut s, "reset", 10, |s| toast_starts(s, &format!("Reset main to {} · it was at {picked}", &reword[..7])));
         assert!(toast_starts(&s, "Reset main") && s.app.toast.as_ref().unwrap().0.ends_with("your changes kept in the stash"));
         assert_eq!(git_out(&repo, &["rev-parse", "HEAD"]), reword);
-        assert!(git_out(&repo, &["stash", "list"]).contains("Before resetting main in Maia"));
+        assert!(git_out(&repo, &["stash", "list"]).contains("Before resetting main in Mochi"));
         wait_until(&mut s, "the graph read again", 20, |s| history(s).is_some_and(|h| h.1 && h.0 == 3));
         // The branch menu: a branch's own menu on a right click; spike is merged and goes,
         // topic only when asked again.
@@ -8597,7 +8600,8 @@ mod journeys {
         s.click_text("Delete");
         wait_until(&mut s, "deleted", 10, |s| toast_is(s, &format!("Deleted spike · it was at {}", &start[..7])));
         open_branches(&mut s);
-        let at = 1 + branch_menu(&s).unwrap().refs.as_ref().unwrap().local.iter().position(|b| b.name == "topic").unwrap();
+        // History and (Mochi) Commit come before the branches.
+        let at = 2 + branch_menu(&s).unwrap().refs.as_ref().unwrap().local.iter().position(|b| b.name == "topic").unwrap();
         for _ in 0..at {
             s.act("key ArrowDown");
         }
@@ -10922,6 +10926,7 @@ mod journeys {
         std::fs::write(b.join("notes.txt"), "one\ntwo from b\nthree\n").unwrap();
         g(&b, &["commit", "-qam", "B edits"]);
         let mut s = Sim::new(&b, vec2(1280.0, 800.0));
+        s.app.cfg.preview_ratio = 0.18; // Mochi's own preview width
         wait_until(&mut s, "the repository", 10, |s| crate::gitstatus::repo_for(&s.tab().path).is_some());
         s.idle(3);
         branch_menu_pick(&mut s, "Pull");
@@ -10935,8 +10940,12 @@ mod journeys {
         click_in_inspector(&mut s, "notes.txt", "click");
         wait_until(&mut s, "the conflict shown", 10, |s| s.texts.iter().any(|(_, t)| t == "Keep both"));
         s.idle(3);
-        for t in ["Keep HEAD", "Keep both", "two from b", "TWO from a"] {
+        for t in ["Keep both", "two from b", "TWO from a"] {
             assert!(some_text(&s, t), "{t:?} shown");
+        }
+        // Mochi's narrow preview: each side's Keep on its own line, Stage all still there.
+        for c in ["keep ours", "keep theirs", "keep both", "stage all"] {
+            assert_eq!(controls_named(c).len(), 1, "{c} shown");
         }
         look(&mut s, "conflict");
         s.shot("conflict");
@@ -11985,7 +11994,7 @@ mod journeys {
         crate::wallpaper::DESKTOP.with(|w| *w.borrow_mut() = "LXQt".into());
         s.app.toast = None;
         palette_run(&mut s, "Set As Wallpaper");
-        wait_until(&mut s, "the refusal", 10, |s| toast_is(s, "Maia can't set the wallpaper on this desktop"));
+        wait_until(&mut s, "the refusal", 10, |s| toast_is(s, "Mochi can't set the wallpaper on this desktop"));
         assert_eq!(calls().len(), 3);
         look(&mut s, "wallpaper refused");
         s.shot("wallpaper-refused");
@@ -13763,13 +13772,9 @@ mod journeys {
                 _ => s.fail("What's Using is not open"),
             }
         }
-        let r = list_text(&s, "Photos");
-        s.act(&format!("click {:.0} {:.0} right", r.center().x, r.center().y));
-        s.idle(2);
-        s.act("text using");
-        s.idle(1);
-        assert!(some_text(&s, "What's Using This…"), "in the folder's menu");
-        s.act("key Enter");
+        // Mochi: not in the menu; the palette's command on the folder selected.
+        select_path(&mut s, &d.join("Photos"));
+        s.cmd(WhatsUsing);
         wait_until(&mut s, "the processes read", 10, |s| st(s).scanned);
         let rows: Vec<(u32, String, Option<crate::holders::Hold>)> = st(&s).rows.iter().map(|r| (r.proc.as_ref().map_or(0, |p| p.pid), r.proc.as_ref().map(|p| p.name.clone()).unwrap_or_default(), r.hold.clone())).collect();
         assert_eq!(rows, [(a, "sleep".to_string(), Some(crate::holders::Hold::Inside(d.join("Photos"))))]);
@@ -14761,7 +14766,7 @@ mod journeys {
         assert!(crate::mime::LAUNCHED.lock().unwrap().len() > n, "its app");
         // Options can send them to the viewer.
         s.act("key ctrl+Comma");
-        s.act("text pictures in maia");
+        s.act("text pictures in mochi");
         s.act("key Enter");
         s.act("key Escape");
         assert!(s.app.cfg.picture_viewer, "switched on in Options");
@@ -15202,7 +15207,7 @@ mod journeys {
         click_control(&mut s, "welcome next");
         assert_eq!(tour(&s).page, 5);
         s.idle(14);
-        assert!(some_text(&s, "Open folders in Maia") && some_text(&s, "Search by meaning"));
+        assert!(some_text(&s, "Open folders in Mochi") && some_text(&s, "Search by meaning"));
         s.click_text("Search by meaning");
         assert!(s.app.cfg.semantic_search, "the row flips it");
         s.click_text("Search by meaning");
@@ -15226,7 +15231,7 @@ mod journeys {
         click(&mut s, dots[n - 1]);
         assert_eq!(tour(&s).page, n - 1);
         film_on(&mut s);
-        assert!(some_text(&s, "Start using Maia") && !some_text(&s, "Skip"), "the last page ends it, no Skip");
+        assert!(some_text(&s, "Start using Mochi") && !some_text(&s, "Skip"), "the last page ends it, no Skip");
         s.act("key ArrowRight");
         assert!(s.popup_open(), "Right on the last page stays");
         // Escape closes it, saying where it is.
@@ -15259,7 +15264,7 @@ mod journeys {
         let v = crate::tour::NEWS_VERSION;
         let n = crate::tour::NEWS.len();
         s.idle(14);
-        for t in [&format!("Maia {v}") as &str, v, "See what's new", "Skip", &format!("1 of {n}")] {
+        for t in [&format!("Mochi {v}") as &str, v, "See what's new", "Skip", &format!("1 of {n}")] {
             assert!(some_text(&s, t), "{t:?} on What's New's first page");
         }
         look_welcome(&mut s, "news first page");
@@ -15309,7 +15314,7 @@ mod journeys {
         // Done closes it, saying where it is.
         click_control(&mut s, "welcome next");
         assert!(!s.popup_open(), "done");
-        assert!(s.app.toast.as_ref().is_some_and(|t| t.0.contains("What's New in Maia")), "where to find it again");
+        assert!(s.app.toast.as_ref().is_some_and(|t| t.0.contains("What's New in Mochi")), "where to find it again");
         assert_eq!(seen(), now);
         drop(s);
         // A newer version seen (Maia went back a version): nothing.
@@ -18301,7 +18306,9 @@ mod journeys {
     /// A folder's README above its files: shown at its start, dragged taller by its edge
     /// and kept for every folder, a double click back to the start's height, Show all and
     /// Show less, closed for this folder alone, and the command that hides them all.
+    /// Mochi: the card is not drawn (a choice, see overlay/REFRESH.md).
     #[test]
+    #[ignore = "Mochi draws no README card"]
     fn readme_card_above_the_files() {
         if !sandboxed() {
             return;
@@ -19199,6 +19206,7 @@ mod journeys {
         let home = fixture("light");
         let trip = home.join("Pictures/Trip");
         let mut s = Sim::new(&trip, vec2(1280.0, 800.0));
+        s.app.cfg.preview_ratio = 0.18; // Mochi's own preview width
         s.cmd(ViewLarge);
         s.settle();
         s.idle(10);
@@ -19509,7 +19517,7 @@ mod journeys {
         wait_until(&mut s, "deleted for good", 10, |_| !dir.join("three.txt").exists());
         // Same-named tabs, and the window's title.
         s.settle();
-        assert_eq!(s.app.window_title, "src · Maia");
+        assert_eq!(s.app.window_title, "src · Mochi");
         let id = s.app.active;
         s.app.actions.push(crate::app::Action::NewTab { panel: id, path: home.join("notes/src"), select: None, focus: true });
         s.settle();
@@ -19518,14 +19526,14 @@ mod journeys {
         s.idle(4);
         s.shot("redesign-same-name-tabs");
         assert!(some_text(&s, "· maia") && some_text(&s, "· notes"), "the parents tell them apart: {:?}", s.texts.iter().filter(|t| t.0.top() < 40.0).map(|t| t.1.clone()).collect::<Vec<_>>());
-        assert_eq!(s.app.window_title, "src · Maia", "the title follows the tab shown");
+        assert_eq!(s.app.window_title, "src · Mochi", "the title follows the tab shown");
         s.app.actions.push(crate::app::Action::Navigate { panel: id, path: home.clone() });
         s.settle();
-        assert_eq!(s.app.window_title, format!("{} · Maia", home.file_name().unwrap().to_string_lossy()));
+        assert_eq!(s.app.window_title, format!("{} · Mochi", home.file_name().unwrap().to_string_lossy()));
         assert!(!some_text(&s, "· maia"), "no longer shared: plain again");
         s.cmd(Computer);
         s.settle();
-        assert_eq!(s.app.window_title, "Computer · Maia");
+        assert_eq!(s.app.window_title, "Computer · Mochi");
         s.act("key ctrl+w");
         s.settle();
         // A picked tile under the cursor, another picked beside it.

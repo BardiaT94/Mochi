@@ -518,7 +518,9 @@ pub fn page(ui: &mut Ui, body: Rect, c: &mut Changes, wrap: bool, env: &mut Env)
                 };
                 ui.add(egui::Label::new(egui::RichText::new(what).size(fs - 0.5).color(pal.text)).wrap());
                 ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    // Mochi: onto a second line when they don't fit (a narrow preview),
+                    // never out past the left edge.
+                    ui.with_layout(egui::Layout::right_to_left(Align::Center).with_main_wrap(true), |ui| {
                         let b = crate::popups::primary_button(ui, "Continue", left == 0 && !busy, &pal);
                         crate::ui::note_control(ui, b.rect, "conflict continue");
                         let tip = if left == 0 { "Finish it" } else { "Settle every conflict first" };
@@ -676,9 +678,11 @@ pub fn page(ui: &mut Ui, body: Rect, c: &mut Changes, wrap: bool, env: &mut Env)
                     let g = ui.painter().layout_no_wrap(if staged { "Staged".into() } else { "Changes".into() }, FontId::proportional(fs - 1.0), pal.text_dim);
                     let gw = g.size().x;
                     ui.painter().galley(pos2(r.left() + 8.0, cy - g.size().y / 2.0), g, pal.text_dim);
-                    ui.painter().text(pos2(r.left() + 8.0 + gw + 6.0, cy), Align2::LEFT_CENTER, n.to_string(), small.clone(), pal.text_dim.gamma_multiply(0.7));
+                    let nr = ui.painter().text(pos2(r.left() + 8.0 + gw + 6.0, cy), Align2::LEFT_CENTER, n.to_string(), small.clone(), pal.text_dim.gamma_multiply(0.7));
                     let (label, what, op) = if staged { ("Unstage all", "unstage all", Op::UnstageAll) } else { ("Stage all", "stage all", Op::StageAll) };
-                    if r.width() > 200.0 && text_button(ui, ui.id().with("group"), r.right() - 4.0, cy, label, what, !busy, &small, &pal).0 {
+                    // Mochi: whenever it fits beside the count (a narrow preview included).
+                    let bw = ui.painter().layout_no_wrap(label.into(), small.clone(), pal.text_dim).size().x + 14.0;
+                    if r.right() - 4.0 - bw > nr.right() + 8.0 && text_button(ui, ui.id().with("group"), r.right() - 4.0, cy, label, what, !busy, &small, &pal).0 {
                         act = Some(Act::Op(op));
                     }
                     continue;
@@ -789,6 +793,8 @@ pub fn page(ui: &mut Ui, body: Rect, c: &mut Changes, wrap: bool, env: &mut Env)
                         let (ours, theirs) = (side_name(&cf.ours, "ours"), side_name(&cf.theirs, "theirs"));
                         // Right to left: both, the incoming side, this side.
                         let mut hr = head.right() - 2.0;
+                        // Mochi: a side's button with no room here goes on its own line below.
+                        let mut placed: Vec<&str> = vec![];
                         for (label, what, side) in [("Keep both".to_string(), "keep both", crate::gitsync::Side::Both), (format!("Keep {theirs}"), "keep theirs", crate::gitsync::Side::Theirs), (format!("Keep {ours}"), "keep ours", crate::gitsync::Side::Ours)] {
                             if hr - head.left() < 120.0 {
                                 break;
@@ -797,16 +803,25 @@ pub fn page(ui: &mut Ui, body: Rect, c: &mut Changes, wrap: bool, env: &mut Env)
                             if hit {
                                 act = Some(Act::Op(Op::Settle { path: f.path.clone(), at: k, side }));
                             }
+                            placed.push(what);
                             hr = l - 4.0;
                         }
                         let title = if n == 1 { format!("Line {}", cf.line) } else { format!("{} of {n} · line {}", k + 1, cf.line) };
                         let g = crate::listing::elided(ui, &title, small.clone(), (hr - head.left() - 8.0).max(8.0), pal.text_dim);
                         ui.painter().galley(pos2(head.left() + 6.0, head.center().y - g.size().y / 2.0), g, pal.text_dim);
                         hy = head.bottom();
-                        for (name, lines, col) in [(&cf.ours, &cf.ours_lines, pal.accent), (&cf.theirs, &cf.theirs_lines, crate::gitstatus::GREEN)] {
+                        for (name, lines, col, what, side) in [(&cf.ours, &cf.ours_lines, pal.accent, "keep ours", crate::gitsync::Side::Ours), (&cf.theirs, &cf.theirs_lines, crate::gitstatus::GREEN, "keep theirs", crate::gitsync::Side::Theirs)] {
                             let lr = Rect::from_min_max(pos2(left + 6.0, hy), pos2(row.right() - 4.0, hy + label_h));
                             let shown_name = if name.is_empty() { "(unnamed)".to_string() } else { side_label(name) };
-                            let g = crate::listing::elided(ui, &shown_name, small.clone(), lr.width() - 8.0, col);
+                            let mut name_w = lr.width() - 8.0;
+                            if !placed.contains(&what) {
+                                let (hit, l) = text_button(ui, id.with(("conflict", k, what)), lr.right() + 2.0, lr.center().y, "Keep", what, !busy, &small, &pal);
+                                if hit {
+                                    act = Some(Act::Op(Op::Settle { path: f.path.clone(), at: k, side }));
+                                }
+                                name_w = (l - lr.left() - 8.0).max(8.0);
+                            }
+                            let g = crate::listing::elided(ui, &shown_name, small.clone(), name_w, col);
                             ui.painter().galley(pos2(lr.left(), lr.center().y - g.size().y / 2.0), g, col);
                             let bh = side_h(lines.len());
                             let b = Rect::from_min_max(pos2(left, lr.bottom()), pos2(row.right() - 4.0, lr.bottom() + bh));
