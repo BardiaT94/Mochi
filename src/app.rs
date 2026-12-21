@@ -2422,6 +2422,12 @@ impl App {
                 }
                 self.ud_dirty = true;
             }
+            Cmd::OpenFileLocation => {
+                let id = self.active;
+                if let Some(p) = self.tab().target_entries().first().map(|e| e.path.clone()) {
+                    self.open_location(id, p);
+                }
+            }
             Cmd::OpenLinkTarget => {
                 let link = self.tab().target_entries().first().filter(|e| e.is_link).map(|e| e.path.clone());
                 if let Some(l) = link {
@@ -3553,6 +3559,34 @@ impl App {
             i.invalidate();
         }
         self.track_leave(&old);
+    }
+
+    /// Mochi: show `item` selected in its own folder in the panel beside `from`, which keeps
+    /// its search. That panel is reused unless it holds a search of its own; without one, a
+    /// split to the right is made.
+    pub fn open_location(&mut self, from: u64, item: PathBuf) {
+        let Some(parent) = item.parent().map(Path::to_path_buf) else { return };
+        let select = |t: &mut Tab| {
+            t.pending_restore = Some(tab::HistState { path: t.path.clone(), cursor: Some(item.clone()), selected: vec![item.clone()], scroll: 0.0 });
+            t.scroll_to_cursor = true;
+        };
+        let beside = self.tree.sibling(from).filter(|b| self.panels.get(b).is_some_and(|p| !p.tab().flatten && p.tab().filter.trim().is_empty()));
+        match beside {
+            Some(b) => {
+                self.navigate(b, parent);
+                if let Some(p) = self.panels.get_mut(&b) {
+                    select(p.tab_mut());
+                }
+            }
+            None => {
+                let mut t = self.make_tab(parent);
+                select(&mut t);
+                let id = self.alloc_id();
+                if self.tree.split(from, id, Side::Right) {
+                    self.panels.insert(id, Panel::new(id, t));
+                }
+            }
+        }
     }
 
     pub fn focus_panel(&mut self, id: u64) {

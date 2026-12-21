@@ -132,6 +132,25 @@ impl Node {
         }
     }
 
+    /// The panel that shares a split with leaf `target`, when that side is one panel.
+    pub fn sibling(&self, target: u64) -> Option<u64> {
+        match self {
+            Node::Leaf(_) => None,
+            Node::Split { a, b, .. } => match (&**a, &**b) {
+                (Node::Leaf(x), other) if *x == target => other.leaf_id(),
+                (other, Node::Leaf(y)) if *y == target => other.leaf_id(),
+                _ => a.sibling(target).or_else(|| b.sibling(target)),
+            },
+        }
+    }
+
+    fn leaf_id(&self) -> Option<u64> {
+        match self {
+            Node::Leaf(id) => Some(*id),
+            Node::Split { .. } => None,
+        }
+    }
+
     /// Remove a leaf; its sibling takes the parent's place.
     pub fn remove(&mut self, target: u64) -> bool {
         match self {

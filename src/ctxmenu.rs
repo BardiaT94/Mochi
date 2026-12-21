@@ -312,6 +312,10 @@ pub fn build(app: &mut App, panel: u64, pos: Pos2, background: bool) -> Popup {
             items.push(Item::sub("open_with_menu", "Open with", kids));
         }
 
+        // Mochi: a search's (or Recents', a tag's) find shown where it lives, beside the search.
+        if single && !in_trash && ents[0].0.parent() != Some(here.as_path()) {
+            items.push(Item::cmd(Cmd::OpenFileLocation));
+        }
         if let [a, b] = ents.as_slice() {
             if !a.1 && !b.1 {
                 items.push(Item::cmd(Cmd::CompareFiles));

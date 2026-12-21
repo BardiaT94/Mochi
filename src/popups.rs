@@ -2014,6 +2014,7 @@ pub(crate) fn applicable(app: &App, c: Cmd) -> bool {
         Cmd::OnlyChanged => t.only_changed || crate::gitstatus::repo_for(&t.path).is_some(),
         Cmd::ComparePanels | Cmd::SelectDifferences | Cmd::SyncPanels => panels > 1,
         Cmd::OpenLinkTarget => t.target_entries().first().map(|e| e.is_link).unwrap_or(false),
+        Cmd::OpenFileLocation => t.archive.is_none() && t.target_entries().len() == 1,
         Cmd::RestoreTrash => t.path.starts_with(crate::sidebar::trash_dir()),
         Cmd::Undo => !app.undo.is_empty(),
         Cmd::Transfers => crate::transfers::live(app) > 0,

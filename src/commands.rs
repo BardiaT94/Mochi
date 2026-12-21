@@ -161,6 +161,7 @@ commands! {
     GoToMark, "go_to_mark", Folder, "Go To Mark…", "Go back to a place marked with a letter.", ["Ctrl+Quote"];
     RunTask, "run_task", Folder, "Run Task…", "Run a script, target or recipe of this project in your terminal.", ["Ctrl+Shift+B"];
     ToggleBookmark, "toggle_bookmark", Folder, "Toggle Bookmark", "Add or remove the current folder (or selection) from bookmarks.", [];
+    OpenFileLocation, "open_file_location", Folder, "Open File Location", "Show a found item in its own folder, selected, in the panel beside this one; the search stays open.", ["Ctrl+Shift+Enter"];
     OpenLinkTarget, "open_link_target", Folder, "Open Link Target Location", "Go to the folder containing a symlink's target.", [];
     TabNewOrRecent, "path_dropdown", Folder, "Subfolder Menu", "List the subfolders of the current folder for quick descent.", ["Alt+Down"];
 

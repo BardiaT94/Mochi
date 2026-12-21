@@ -3505,6 +3505,74 @@ mod journeys {
         report("scripts", &s);
     }
 
+    /// Open File Location: a search's find, right-clicked, opens its own folder in a split
+    /// to the right with the file selected, and the search stays; the next one reuses that
+    /// panel instead of splitting again, and Ctrl+Shift+Enter does it from the keyboard.
+    #[test]
+    fn mochi_open_file_location() {
+        if !sandboxed() {
+            return;
+        }
+        let home = fixture("mochi-reveal");
+        let d = home.join("Finds");
+        for n in ["Work/deep", "Music/old"] {
+            std::fs::create_dir_all(d.join(n)).unwrap();
+        }
+        let (deep, old) = (d.join("Work/deep/quarterly-report.md"), d.join("Music/old/quarterly-mix.txt"));
+        std::fs::write(&deep, "numbers").unwrap();
+        std::fs::write(&old, "notes").unwrap();
+        std::fs::write(d.join("top.txt"), "top").unwrap();
+        let mut s = Sim::new(&d, vec2(1280.0, 800.0));
+        s.app.cfg.search_subfolders = true;
+        s.cmd(ViewDetails);
+        s.settle();
+        let search = s.app.active;
+        s.act("key ctrl+f");
+        s.act("text quarterly");
+        let shown = |s: &Sim, n: &str| s.tab().view.iter().any(|&i| s.tab().entries[i as usize].name == n);
+        wait_until(&mut s, "both found", 10, |s| s.tab().flatten && !s.tab().is_loading() && shown(s, "quarterly-report.md") && shown(s, "quarterly-mix.txt"));
+        s.settle();
+        // A find in a subfolder shows where it is after its name.
+        let r = s.text_rect("quarterly-report.md› Work/deep");
+        s.act(&format!("click {:.0} {:.0} right", r.center().x, r.center().y));
+        s.idle(2);
+        assert!(some_text(&s, "Open File Location"), "in the menu of a find in a subfolder");
+        look(&mut s, "open file location in the menu");
+        s.shot("open-file-location-menu");
+        s.click_text("Open File Location");
+        wait_until(&mut s, "the location beside", 10, |s| s.app.panels.len() == 2 && s.app.panels.values().any(|p| p.id != search && !p.tab().is_loading() && !p.tab().selected.is_empty()));
+        let beside = *s.app.panels.keys().find(|k| **k != search).unwrap();
+        let at = |s: &Sim, id: u64| {
+            let t = s.app.panels[&id].tab();
+            (t.path.clone(), t.selected.iter().map(|&i| t.entries[i as usize].path.clone()).collect::<Vec<_>>())
+        };
+        assert_eq!(at(&s, beside), (d.join("Work/deep"), vec![deep.clone()]), "its folder, the file selected");
+        assert_eq!(s.app.tree.sibling(search), Some(beside), "split beside the search");
+        let st = s.app.panels[&search].tab();
+        assert!(st.flatten && st.filter == "quarterly", "the search stays");
+        look(&mut s, "the search and the file's folder side by side");
+        s.shot("open-file-location-split");
+        // The other find, from the keyboard: the same panel beside, no third one.
+        s.app.focus_panel(search);
+        let other = s.tab().entries.iter().position(|e| e.path == old).unwrap() as u32;
+        let t = s.app.panels.get_mut(&search).unwrap().tab_mut();
+        t.selected = [other].into_iter().collect();
+        t.cursor = Some(other);
+        s.cmd(OpenFileLocation);
+        wait_until(&mut s, "the other location", 10, |s| at(s, beside).0 == d.join("Music/old") && !s.app.panels[&beside].tab().is_loading() && !s.app.panels[&beside].tab().selected.is_empty());
+        assert_eq!(s.app.panels.len(), 2, "reused the panel beside");
+        assert_eq!(at(&s, beside).1, vec![old.clone()]);
+        // A row in the searched folder itself has no menu entry.
+        s.act("key Escape");
+        s.settle();
+        s.app.focus_panel(search);
+        let r = s.text_rect("top.txt");
+        s.act(&format!("click {:.0} {:.0} right", r.center().x, r.center().y));
+        s.idle(2);
+        assert!(!some_text(&s, "Open File Location"), "not for a file already here");
+        report("open file location", &s);
+    }
+
     /// Mochi's header, search and menus, with Mochi's own defaults: typing jumps to a
     /// name and the arrows go on from it; a search walks the subfolders and folds back
     /// when cleared; the sort button's menu and its direction; the ⋮ menu's three groups;
