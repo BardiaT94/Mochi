@@ -1249,7 +1249,8 @@ impl App {
             });
             if resp.on_hover_text("View and icon size").clicked() {
                 self.actions.push(Action::FocusPanel(id));
-                self.popup = Popup::zoom(id, pos2(r.left() - 120.0, r.bottom() + 330.0));
+                // Mochi: hangs from the button, as the sort menu beside it does.
+                self.popup = Popup::zoom(id, r.right_bottom());
             }
             x += b + gap;
         }
@@ -1595,6 +1596,7 @@ impl App {
         let Some(p) = self.panels.get_mut(&id) else { return };
         let focus_req = std::mem::take(&mut p.focus_filter);
         let had_focus = p.filter_has_focus;
+        let picked = p.searches.pick.take();
         let t = p.tab_mut();
         let types_on = !t.settings.only_types.is_empty();
         let flat = t.flatten || t.expand_all_on;
@@ -1682,6 +1684,10 @@ impl App {
             }
         }
         let has_focus = resp.has_focus();
+        // Mochi: a recent search chosen under the field, as if typed.
+        if let Some(q) = picked {
+            t.filter = q;
+        }
         // Typing a search walks the subfolders too.
         if t.filter != before {
             t.dirty = true;
@@ -1705,6 +1711,10 @@ impl App {
             p.focus_filter = true;
         }
         p.filter_has_focus = has_focus;
+        let keep = self.recent_searches(ui, id, frame_rect, had_focus, has_focus);
+        if let Some(q) = keep {
+            self.remember_search(q);
+        }
         if expand_click {
             if let Some(t) = self.panels.get_mut(&id).map(|p| p.tab_mut()) {
                 t.auto_flat = false;
@@ -1712,6 +1722,110 @@ impl App {
             self.actions.push(Action::FocusPanel(id));
             self.actions.push(Action::Cmd(Cmd::ToggleFlatten));
         }
+    }
+
+    /// Mochi: the recent searches. A search is kept once it ends (the field let go with
+    /// words in it, or emptied after they stood a moment: not a word typed and taken back);
+    /// while the field is empty and has the keyboard, the last ten are offered under it.
+    fn recent_searches(&mut self, ui: &mut Ui, id: u64, frame_rect: Rect, had_focus: bool, has_focus: bool) -> Option<String> {
+        let pal = self.pal;
+        let remember = self.cfg.remember_searches;
+        if !remember && !self.ud.searches.is_empty() {
+            self.ud.searches.clear();
+            self.ud_dirty = true;
+        }
+        let p = self.panels.get_mut(&id)?;
+        let now = p.tab().filter.trim().to_string();
+        let empty = p.tab().filter.is_empty();
+        let m = &mut p.searches;
+        let mut keep = None;
+        if !now.is_empty() {
+            if now != m.last {
+                m.last = now.clone();
+                m.last_at = Some(std::time::Instant::now());
+            }
+            if had_focus && !has_focus {
+                keep = Some(now);
+            }
+            m.closed = false;
+        } else if !m.last.is_empty() {
+            let stood = m.last_at.is_some_and(|t| t.elapsed().as_secs_f32() >= 1.5);
+            let q = std::mem::take(&mut m.last);
+            if stood {
+                keep = Some(q);
+            }
+        }
+        // (The toolbar's own clip would hide a pointer below it.)
+        // Held open only through a click on it (the field lets go of the keyboard on the press).
+        let pointer_in = m.rect.zip(ui.ctx().pointer_latest_pos()).is_some_and(|(r, pp)| r.contains(pp)) && ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
+        if !has_focus && !pointer_in {
+            m.closed = false;
+        }
+        let show = remember && (has_focus || pointer_in) && empty && !m.closed && !self.ud.searches.is_empty();
+        if !show {
+            m.open = false;
+            m.rect = None;
+            m.sel = None;
+            return keep;
+        }
+        let list = self.ud.searches.clone();
+        let sel = m.sel.filter(|&i| i < list.len());
+        let fs = self.cfg.font_size;
+        let row_h = (fs * 2.0).round();
+        let w = frame_rect.width().clamp(220.0, 520.0);
+        let (mut pick, mut forget) = (None, None);
+        let shown = egui::Area::new(Id::new(("recent searches", id))).order(egui::Order::Foreground).fixed_pos(frame_rect.left_bottom() + vec2(0.0, 6.0)).show(ui.ctx(), |ui| {
+            egui::Frame::NONE.fill(pal.panel).stroke(Stroke::new(1.0, pal.border)).corner_radius(CornerRadius::same(12)).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+                ui.set_width(w - 12.0);
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let (hr, _) = ui.allocate_exact_size(vec2(w - 12.0, row_h * 0.8), Sense::hover());
+                ui.painter().text(pos2(hr.left() + 10.0, hr.center().y), egui::Align2::LEFT_CENTER, "Recent searches", FontId::proportional(fs - 1.5), pal.text_dim);
+                for (i, q) in list.iter().enumerate() {
+                    let (r, resp) = ui.allocate_exact_size(vec2(w - 12.0, row_h), Sense::click());
+                    let xr = Rect::from_center_size(pos2(r.right() - row_h / 2.0, r.center().y), Vec2::splat(row_h - 8.0));
+                    note_control(ui, Rect::from_min_max(r.min, pos2(xr.left() - 2.0, r.bottom())), "recent search");
+                    let xresp = ui.interact(xr, Id::new(("forget search", id, i)), Sense::click()).on_hover_text("Forget this search");
+                    note_control(ui, xr, "forget search");
+                    if sel == Some(i) || resp.hovered() || xresp.hovered() {
+                        ui.painter().rect_filled(r, CornerRadius::same(8), if sel == Some(i) { pal.selected } else { pal.hover });
+                    }
+                    let ir = Rect::from_center_size(pos2(r.left() + 18.0, r.center().y), Vec2::splat(14.0));
+                    paint_glyph(ui.painter(), ir, Glyph::Search, pal.text_dim);
+                    let g = listing::elided(ui, q, FontId::proportional(fs), xr.left() - ir.right() - 16.0, pal.text);
+                    ui.painter().galley(pos2(ir.right() + 10.0, r.center().y - g.size().y / 2.0), g, pal.text);
+                    if xresp.hovered() || sel == Some(i) || resp.hovered() {
+                        if xresp.hovered() {
+                            ui.painter().circle_filled(xr.center(), xr.width() / 2.0, crate::kit::touch(&pal));
+                        }
+                        paint_glyph(ui.painter(), xr.shrink(xr.width() * 0.3), Glyph::Close, pal.text_dim);
+                    }
+                    if xresp.clicked() {
+                        forget = Some(i);
+                    } else if resp.clicked() {
+                        pick = Some(q.clone());
+                    }
+                }
+            });
+        });
+        let m = &mut self.panels.get_mut(&id)?.searches;
+        m.open = true;
+        m.rect = Some(shown.response.rect);
+        if let Some(q) = pick {
+            m.pick = Some(q);
+            m.sel = None;
+            if let Some(p) = self.panels.get_mut(&id) {
+                p.focus_filter = true;
+            }
+            ui.ctx().request_repaint();
+        }
+        if let Some(i) = forget {
+            self.ud.searches.remove(i);
+            self.ud_dirty = true;
+            if let Some(p) = self.panels.get_mut(&id) {
+                p.focus_filter = true;
+            }
+        }
+        keep
     }
 
     /// The status bar: one line of plain words. What the folder holds (or what is

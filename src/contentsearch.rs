@@ -133,7 +133,9 @@ fn start(q: &str, root: PathBuf, dirs: Vec<PathBuf>, flat: bool, hidden: bool, c
                                 if r.cancel.load(Relaxed) {
                                     return;
                                 }
-                                if let Some(line) = find(&e.path, &needle, &mut buf, &r.cancel) {
+                                // Mochi: PDFs and office documents by their words.
+                                let hit = if crate::doctext::is_doc(e.ext()) { crate::doctext::text(&e.path).and_then(|t| search(t.as_bytes(), &needle)) } else { find(&e.path, &needle, &mut buf, &r.cancel) };
+                                if let Some(line) = hit {
                                     if let Ok(mut f) = r.found.lock() {
                                         f.push((e.path.clone(), line));
                                     }

@@ -1386,7 +1386,7 @@ fn details(ui: &mut Ui, rect: Rect, t: &mut Tab, env: &mut Env, q: &fuzzy::Query
                                 if !rename_field(ui, name_r, idx, t, env, &font) {
                                     let name = display_name(&e, env.cfg);
                                     let rel = e.rel();
-                                    let suffix = rel.as_deref().and_then(|r| std::path::Path::new(r).parent()).filter(|p| !p.as_os_str().is_empty()).map(|p| format!("› {}", p.display()));
+                                    let suffix = rel.as_deref().and_then(|r| std::path::Path::new(r).parent()).filter(|p| !p.as_os_str().is_empty() && !t.grouped_by_folder).map(|p| format!("› {}", p.display()));
                                     let tags = if computer || tag_col { None } else { entry_tags(&e) };
                                     let room = tags.as_ref().map_or(0.0, |tg| tags_width(ui, tg, &font));
                                     let mut job = name_job(ui, &name, suffix.as_deref(), q, &font, dimc(name_colour(&pal, selected && !editing)), dimc(sub), acc, (name_r.width() - room).max(24.0), 1);
@@ -1946,7 +1946,7 @@ pub fn column_width(cfg: &Config) -> f32 {
 /// the empty and error states go.
 fn columns(ui: &mut Ui, rect: Rect, t: &mut Tab, env: &mut Env, q: &fuzzy::Query) -> Rect {
     {
-        let c = tab::ViewCtx { show_hidden: env.cfg.show_hidden, show_system: env.cfg.show_system, folders_first: env.cfg.folders_first, recents_on_top: env.cfg.recents_on_top, recents: env.recents, pinned: env.pinned, stats: &env.stats.map };
+        let c = tab::ViewCtx { show_hidden: env.cfg.show_hidden, show_system: env.cfg.show_system, folders_first: env.cfg.folders_first, recents_on_top: env.cfg.recents_on_top, group_by_folder: env.cfg.group_search_by_folder, recents: env.recents, pinned: env.pinned, stats: &env.stats.map };
         crate::columns::sync(t, &c);
     }
     let Some(mut st) = t.strip.take() else { return rect };

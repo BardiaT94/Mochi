@@ -663,7 +663,8 @@ impl Sim {
         let shots = std::env::var_os("MAIA_SIM_SHOTS").map(|d| Box::new(Shots { dir: PathBuf::from(d), textures: Default::default(), prims: vec![] }));
         let mut s = Sim { ctx, app, size, ppp: 1.6, time: 0.0, pointer: pos2(-10.0, -10.0), mods: egui::Modifiers::NONE, frame_ms: vec![], log: VecDeque::new(), check_overlap: false, check_popup_overlap: false, slow: vec![], popup_checks: Default::default(), texts: vec![], text_colors: vec![], shots, repaint: std::time::Duration::MAX, copied: vec![] };
         // Mochi: the journeys were written for Maia's start, with the preview closed (and
-        // as wide as Maia's, 42 %) and typing filtering; Mochi's own journey
+        // as wide as Maia's, 42 %), no recent searches, searches not grouped by folder and
+        // typing filtering; Mochi's own journey
         // (`mochi_header_search_and_menus`) turns its defaults back on.
         for p in s.app.panels.values_mut() {
             p.inspector = None;
@@ -671,6 +672,8 @@ impl Sim {
         s.app.cfg.char_key_action = crate::config::CharKeyAction::TriggerHotkey;
         s.app.cfg.search_subfolders = false;
         s.app.cfg.preview_ratio = 0.42;
+        s.app.cfg.remember_searches = false;
+        s.app.cfg.group_search_by_folder = false;
         // MAIA_SIM_LOOK=FONT,SPACING runs a session at another font size and Spacing.
         if let Some((f, sp)) = std::env::var("MAIA_SIM_LOOK").ok().and_then(|v| v.split_once(',').and_then(|(f, sp)| Some((f.trim().parse().ok()?, sp.trim().parse().ok()?)))) {
             s.app.cfg.font_size = f;
@@ -932,7 +935,8 @@ impl Sim {
     }
 
     pub fn popup_open(&self) -> bool {
-        !matches!(self.app.popup, Popup::None)
+        // Mochi: the recent searches float over the window as the menus do.
+        !matches!(self.app.popup, Popup::None) || self.app.panels.values().any(|p| p.searches.open)
     }
 
     /// Layout and index invariants (what drawing code relies on).
@@ -3525,6 +3529,7 @@ mod journeys {
         std::fs::write(d.join("top.txt"), "top").unwrap();
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
         s.app.cfg.search_subfolders = true;
+        s.app.cfg.group_search_by_folder = true;
         s.cmd(ViewDetails);
         s.settle();
         let search = s.app.active;
@@ -3533,14 +3538,15 @@ mod journeys {
         let shown = |s: &Sim, n: &str| s.tab().view.iter().any(|&i| s.tab().entries[i as usize].name == n);
         wait_until(&mut s, "both found", 10, |s| s.tab().flatten && !s.tab().is_loading() && shown(s, "quarterly-report.md") && shown(s, "quarterly-mix.txt"));
         s.settle();
-        // A find in a subfolder shows where it is after its name.
-        let r = s.text_rect("quarterly-report.md› Work/deep");
+        // Under its folder's header, the name alone.
+        let r = s.text_rect("quarterly-report.md");
         s.act(&format!("click {:.0} {:.0} right", r.center().x, r.center().y));
         s.idle(2);
         assert!(some_text(&s, "Open File Location"), "in the menu of a find in a subfolder");
         look(&mut s, "open file location in the menu");
         s.shot("open-file-location-menu");
         s.click_text("Open File Location");
+        s.settle();
         wait_until(&mut s, "the location beside", 10, |s| s.app.panels.len() == 2 && s.app.panels.values().any(|p| p.id != search && !p.tab().is_loading() && !p.tab().selected.is_empty()));
         let beside = *s.app.panels.keys().find(|k| **k != search).unwrap();
         let at = |s: &Sim, id: u64| {
@@ -3551,6 +3557,8 @@ mod journeys {
         assert_eq!(s.app.tree.sibling(search), Some(beside), "split beside the search");
         let st = s.app.panels[&search].tab();
         assert!(st.flatten && st.filter == "quarterly", "the search stays");
+        // Grouped by the folder each find is in.
+        assert_eq!(st.group_labels, ["Finds › Music › old", "Finds › Work › deep"], "grouped by folder");
         look(&mut s, "the search and the file's folder side by side");
         s.shot("open-file-location-split");
         // The other find, from the keyboard: the same panel beside, no third one.
@@ -3572,6 +3580,128 @@ mod journeys {
         s.idle(2);
         assert!(!some_text(&s, "Open File Location"), "not for a file already here");
         report("open file location", &s);
+    }
+
+    /// Contents search inside documents: a PDF and a Word file found by a phrase that runs
+    /// over a line in them, with the words around it; a damaged PDF is passed over.
+    #[test]
+    fn mochi_contents_search_in_documents() {
+        if !sandboxed() {
+            return;
+        }
+        let home = fixture("mochi-docsearch");
+        let d = home.join("Papers");
+        std::fs::create_dir_all(&d).unwrap();
+        crate::doctext::tests::write_pdf(&d.join("ntt.pdf"), "Fast lattice reduction on FPGAs");
+        crate::doctext::tests::write_zip(&d.join("draft.docx"), &[("word/document.xml", "<w:p><w:t>We study lattice</w:t></w:p><w:p><w:t>reduction in hardware.</w:t></w:p>")]);
+        std::fs::write(d.join("broken.pdf"), b"%PDF-1.4 lattice reduction, but no PDF").unwrap();
+        std::fs::write(d.join("other.pdf"), b"%PDF-1.4").unwrap();
+        crate::doctext::tests::write_pdf(&d.join("music.pdf"), "Chords and scales");
+        let mut s = Sim::new(&d, vec2(1280.0, 800.0));
+        s.cmd(ViewDetails);
+        s.settle();
+        let names = |s: &Sim| -> Vec<String> {
+            let mut v: Vec<String> = s.tab().view.iter().map(|&i| s.tab().entries[i as usize].name.clone()).collect();
+            v.sort();
+            v
+        };
+        s.act("key ctrl+f");
+        click_control(&mut s, "contents toggle");
+        s.act("key ctrl+a");
+        s.act("text lattice reduction");
+        s.idle(2);
+        wait_until(&mut s, "the documents searched", 20, |s| !s.tab().content.busy());
+        s.settle();
+        assert_eq!(names(&s), ["draft.docx", "ntt.pdf"], "found inside the PDF and the Word file");
+        let snip = s.tab().content.snippet(&d.join("draft.docx")).unwrap_or_default().to_string();
+        assert!(snip.contains("study lattice reduction in hardware"), "the words around it: {snip:?}");
+        look(&mut s, "documents found by their words");
+        report("contents search in documents", &s);
+    }
+
+    /// Recent searches: a search is kept once the field lets it go; the empty field offers
+    /// it again, by the arrows and Enter or a click; × forgets one; a word typed and taken
+    /// back at once is not kept; Options can switch it off, which forgets them all.
+    #[test]
+    fn mochi_recent_searches() {
+        if !sandboxed() {
+            return;
+        }
+        let home = fixture("mochi-recent-searches");
+        let d = home.join("Work");
+        std::fs::create_dir_all(d.join("deep")).unwrap();
+        for n in ["deep/quarterly-report.md", "budget.csv", "notes.txt"] {
+            std::fs::write(d.join(n), "x").unwrap();
+        }
+        let mut s = Sim::new(&d, vec2(1280.0, 800.0));
+        s.app.cfg.remember_searches = true;
+        s.app.cfg.search_subfolders = true;
+        s.app.ud.searches.clear();
+        s.cmd(ViewDetails);
+        s.settle();
+        let filter = |s: &Sim| s.tab().filter.clone();
+        let menu_open = |s: &Sim| s.app.panels[&s.app.active].searches.open;
+        // A search, then a click on the files: kept.
+        s.act("key ctrl+f");
+        s.act("text quarterly");
+        s.settle();
+        let list = s.app.panels[&s.app.active].list_rect;
+        s.act(&format!("click {:.0} {:.0}", list.center().x, list.bottom() - 30.0));
+        s.settle();
+        assert_eq!(s.app.ud.searches, ["quarterly"], "kept once the field let it go");
+        // A word typed and taken back at once: not kept.
+        s.act("key ctrl+f");
+        s.act("key ctrl+a");
+        s.act("key Backspace");
+        s.settle();
+        s.act("text bu");
+        s.act("key Backspace");
+        s.act("key Backspace");
+        s.settle();
+        assert_eq!(s.app.ud.searches, ["quarterly"], "not a word taken back");
+        // The empty field offers it; the arrows and Enter put it back.
+        assert!(menu_open(&s) && some_text(&s, "Recent searches") && some_text(&s, "quarterly"));
+        look(&mut s, "recent searches");
+        s.shot("recent-searches");
+        s.act("key ArrowDown");
+        s.act("key Enter");
+        s.settle();
+        assert_eq!(filter(&s), "quarterly", "chosen by the keys");
+        assert!(!menu_open(&s), "gone once there are words");
+        wait_until(&mut s, "searched again", 10, |s| !s.tab().is_loading() && s.tab().view.iter().any(|&i| s.tab().entries[i as usize].name == "quarterly-report.md"));
+        // Another kept by its time; a click on one picks it.
+        s.act("key ctrl+a");
+        s.act("text budget");
+        s.settle();
+        s.app.panels.get_mut(&s.app.active).unwrap().searches.last_at = Some(Instant::now() - std::time::Duration::from_secs(3));
+        s.act("key ctrl+a");
+        s.act("key Backspace");
+        s.settle();
+        assert_eq!(s.app.ud.searches, ["budget", "quarterly"], "newest first");
+        let r = s.text_rect("quarterly");
+        s.act(&format!("click {:.0} {:.0}", r.center().x, r.center().y));
+        s.settle();
+        assert_eq!(filter(&s), "quarterly", "chosen by a click");
+        assert!(s.app.panels[&s.app.active].filter_has_focus, "the field keeps the keyboard");
+        // × forgets one; Escape closes the list.
+        s.act("key ctrl+a");
+        s.act("key Backspace");
+        s.settle();
+        let x = controls_named("forget search");
+        assert_eq!(x.len(), 2);
+        s.act(&format!("click {:.0} {:.0}", x[0].center().x, x[0].center().y));
+        s.settle();
+        assert_eq!(s.app.ud.searches, ["quarterly"], "budget forgotten");
+        s.act("key Escape");
+        s.settle();
+        assert!(!menu_open(&s), "closed by Escape");
+        // Switched off (the journeys written for Maia run so): forgotten, nothing offered.
+        s.app.cfg.remember_searches = false;
+        s.act("key Escape");
+        s.act("key ctrl+f");
+        s.settle();
+        assert!(s.app.ud.searches.is_empty() && !menu_open(&s));
+        report("recent searches", &s);
     }
 
     /// Mochi's header, search and menus, with Mochi's own defaults: typing jumps to a
@@ -17669,6 +17799,10 @@ mod journeys {
         };
         views(&mut s);
         assert!(matches!(s.app.popup, Popup::Zoom { .. }), "the chip opens the views");
+        // Mochi: right under the button it came from, its right edge under the button's.
+        let m = controls_named("panel menu")[0];
+        let pr = crate::ui::POPUPS.with(|p| p.borrow().last().copied()).unwrap_or_else(|| s.fail("the views drawn"));
+        assert!((pr.top() - m.bottom()).abs() < 12.0 && (pr.right() - m.right()).abs() < 12.0, "hangs from the button: {pr:?} under {m:?}");
         std::thread::sleep(std::time::Duration::from_millis(300));
         s.idle(10);
         s.shot("columns-viewpopup");

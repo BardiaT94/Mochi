@@ -72,6 +72,8 @@ pub struct ViewCtx<'a> {
     pub show_system: bool,
     pub folders_first: bool,
     pub recents_on_top: bool,
+    /// Mochi: a search through the subfolders grouped by folder (when no other grouping).
+    pub group_by_folder: bool,
     pub recents: &'a HashSet<PathBuf>,
     /// Kept first in their folder, before recents and folders-first.
     pub pinned: &'a HashSet<PathBuf>,
@@ -209,6 +211,10 @@ pub struct Tab {
     /// Mochi: the search walked into the subfolders (flattened) on its own, and folds
     /// back when it is cleared.
     pub auto_flat: bool,
+    /// Mochi: the Group results by folder option the rows were last built with.
+    pub built_by_folder: bool,
+    /// Mochi: the rows are under folder headers (the rows' own "› folder" would repeat them).
+    pub grouped_by_folder: bool,
     /// Flattened listing: when the recursive walk began, and how long it took once done.
     walk_started: Option<std::time::Instant>,
     pub walk_secs: Option<f32>,
@@ -313,6 +319,8 @@ impl Tab {
             expand_rec: HashSet::new(),
             expand_all_on: false,
             auto_flat: false,
+            built_by_folder: false,
+            grouped_by_folder: false,
             walk_started: None,
             walk_secs: None,
             cursor_first: true,
@@ -1403,7 +1411,7 @@ impl Tab {
                 merge_sort(v, &cmp);
             }
         }
-        self.build_rows(top, &kids, c.stats);
+        self.build_rows(top, &kids, c.stats, c.group_by_folder);
         // Shown out of the folder's own items, as the totals count them: unfolded tree
         // rows are not in the totals (a folder of 1 showed "3/1" with two kids open).
         let (mut vf, mut vfi, mut bytes) = (0, 0, 0u64);
@@ -1462,15 +1470,21 @@ impl Tab {
 
     /// Rows in display order: optional group headers, top-level items, and expanded
     /// tree children inline under their folders. `view` = the navigable items.
-    fn build_rows(&mut self, top: Vec<u32>, kids: &HashMap<PathBuf, Vec<u32>>, stats: &HashMap<PathBuf, crate::stats::DirStats>) {
+    fn build_rows(&mut self, top: Vec<u32>, kids: &HashMap<PathBuf, Vec<u32>>, stats: &HashMap<PathBuf, crate::stats::DirStats>, by_folder: bool) {
+        self.built_by_folder = by_folder;
         self.rows.clear();
         self.group_labels.clear();
         let mut ordered: Vec<(Option<(String, usize, bool)>, Vec<u32>)> = vec![];
         // A flattened walk can be huge and is not grouped; the Timeline is bounded by its
         // month and reads by day.
         let timeline = self.smart.as_ref().is_some_and(|s| s.id == crate::smart::TIMELINE);
+        // Mochi: a search through the subfolders by folder, unless grouped otherwise; By
+        // Folder only for a flattened listing, and one not too big to sort out each frame.
+        let g = if self.settings.group == GroupBy::None && by_folder && self.flatten && !self.filter.trim().is_empty() && self.smart.is_none() { GroupBy::Folder } else { self.settings.group };
+        let by_folder_ok = g == GroupBy::Folder && self.flatten && top.len() <= 20_000;
+        self.grouped_by_folder = by_folder_ok && !self.settings.column_view && !self.settings.stack_view;
         // Columns lists each folder in one run, as its other columns do.
-        if self.settings.group == GroupBy::None || self.settings.column_view || self.settings.stack_view || (self.flatten && !timeline) {
+        if g == GroupBy::None || self.settings.column_view || self.settings.stack_view || (self.flatten && !timeline && !by_folder_ok) || (g == GroupBy::Folder && !by_folder_ok) {
             ordered.push((None, top));
         } else {
             let mut order: Vec<String> = vec![];
@@ -1479,18 +1493,18 @@ impl Tab {
                 let e = &self.entries[i as usize];
                 if e.is_dir { stats.get(&e.path).map(|s| s.size).unwrap_or(0) } else { e.size }
             }).sum();
-            let gc = GroupCtx { stats, vols: &self.vols, trash: &self.trash_meta, parent_total, days: DayCache::new() };
+            let gc = GroupCtx { stats, vols: &self.vols, trash: &self.trash_meta, parent_total, days: DayCache::new(), root: &self.path };
             for &i in &top {
-                let label = group_label(&self.entries[i as usize], self.settings.group, &gc);
+                let label = group_label(&self.entries[i as usize], g, &gc);
                 if !groups.contains_key(&label) {
                     order.push(label.clone());
                 }
                 groups.entry(label).or_default().push(i);
             }
-            let rank = |l: &str| group_rank(l, self.settings.group);
+            let rank = |l: &str| group_rank(l, g);
             order.sort_by(|a, b| {
                 let o = rank(a).cmp(&rank(b)).then_with(|| a.to_lowercase().cmp(&b.to_lowercase()));
-                if self.settings.desc && matches!(self.settings.group, GroupBy::Name | GroupBy::Type) { o.reverse() } else { o }
+                if self.settings.desc && matches!(g, GroupBy::Name | GroupBy::Type) { o.reverse() } else { o }
             });
             for l in order {
                 let items = groups.remove(&l).unwrap_or_default();
@@ -1827,6 +1841,8 @@ pub struct GroupCtx<'a> {
     pub trash: &'a HashMap<PathBuf, (PathBuf, Option<SystemTime>)>,
     pub parent_total: u64,
     pub days: DayCache,
+    /// The folder listed (Mochi: By Folder names the others from it).
+    pub root: &'a Path,
 }
 
 /// Local dates for grouping by date, read once per rebuild for now and once per quarter
@@ -1955,6 +1971,14 @@ fn group_label(e: &Entry, g: GroupBy, c: &GroupCtx) -> String {
         // By the month: photos span years, and a day's group would hold a handful.
         GroupBy::Taken => crate::facts::month_label(e),
         GroupBy::Origin => crate::origin::group(e),
+        // "Work", "Work › deep": the folder listed first, its subfolders after it.
+        GroupBy::Folder => {
+            let name = c.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| c.root.display().to_string());
+            match e.path.parent().and_then(|p| p.strip_prefix(c.root).ok()).filter(|r| !r.as_os_str().is_empty()) {
+                Some(r) => std::iter::once(name).chain(r.components().map(|x| x.as_os_str().to_string_lossy().into_owned())).collect::<Vec<_>>().join(" › "),
+                None => name,
+            }
+        }
         GroupBy::PercentFull => match c.vols.get(&e.path) {
             Some(v) if v.total > 0 => match (v.total - v.free) as f64 / v.total as f64 {
                 f if f >= 0.9 => "Nearly full (90%+)".into(),
@@ -1987,7 +2011,7 @@ fn group_rank(l: &str, g: GroupBy) -> usize {
         GroupBy::Usage => &["Over half", "10 – 50%", "1 – 10%", "< 1%"],
         GroupBy::FreeSpace => &["Under 1 GB free", "1 – 10 GB free", "10 – 100 GB free", "Over 100 GB free", "Unknown"],
         GroupBy::PercentFull => &["Nearly full (90%+)", "Over half full", "Under half full", "Unknown"],
-        GroupBy::None | GroupBy::Original | GroupBy::FileSystem | GroupBy::Tag | GroupBy::Taken | GroupBy::Origin => &[],
+        GroupBy::None | GroupBy::Original | GroupBy::FileSystem | GroupBy::Tag | GroupBy::Taken | GroupBy::Origin | GroupBy::Folder => &[],
     };
     order.iter().position(|o| *o == l).unwrap_or(if g == GroupBy::Type { 1 } else { 99 })
 }

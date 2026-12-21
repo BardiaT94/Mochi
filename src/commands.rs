@@ -42,13 +42,14 @@ impl Cmd {
             Cmd::GroupTag => G::Tag,
             Cmd::GroupTaken => G::Taken,
             Cmd::GroupOrigin => G::Origin,
+            Cmd::GroupFolder => G::Folder,
             _ => return None,
         })
     }
 }
 
 /// Every "Group By …" command, in menu order.
-pub const GROUP_CMDS: [Cmd; 17] = [
+pub const GROUP_CMDS: [Cmd; 18] = [
     Cmd::GroupNone,
     Cmd::GroupName,
     Cmd::GroupSize,
@@ -60,6 +61,7 @@ pub const GROUP_CMDS: [Cmd; 17] = [
     Cmd::GroupType,
     Cmd::GroupTag,
     Cmd::GroupOrigin,
+    Cmd::GroupFolder,
     Cmd::GroupUsage,
     Cmd::GroupDeleted,
     Cmd::GroupOriginal,
@@ -252,6 +254,7 @@ commands! {
     GroupFull, "group_percent_full", Group, "Group By Percent Full", "Drives by how full they are (Computer only).", [];
     GroupTag, "group_tag", Group, "Group By Tag", "One group per tag, colour labels first; an item shows under its first tag only.", [];
     GroupTaken, "group_date_taken", Group, "Group By Date Taken", "Photos and films by the month they were taken, newest first.", [];
+    GroupFolder, "group_folder", Group, "Group By Folder", "A search through the subfolders (or Expand) by the folder each item is in.", [];
     GroupOrigin, "group_origin", Group, "Group By Origin", "Downloads by the site they came from, as the browser marked them; the rest under Unknown.", [];
     GroupExpandAll, "group_expand_all", Group, "Expand All Groups", "Open every group.", [];
     GroupCollapseAll, "group_collapse_all", Group, "Collapse All Groups", "Close every group, leaving just the headers.", [];

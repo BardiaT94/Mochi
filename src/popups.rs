@@ -2068,6 +2068,7 @@ pub(crate) fn applicable(app: &App, c: Cmd) -> bool {
         Cmd::GroupTag => !tab::is_place(&t.path) && !t.tree_active(),
         Cmd::SortTags | Cmd::SortTaken | Cmd::SortDimensions | Cmd::SortDuration | Cmd::SortColour => !tab::is_place(&t.path),
         Cmd::GroupTaken | Cmd::GroupOrigin => !tab::is_place(&t.path) && !t.tree_active(),
+        Cmd::GroupFolder => t.flatten,
         Cmd::GroupExpandAll => t.settings.group != crate::config::GroupBy::None && !t.collapsed_groups.is_empty(),
         Cmd::GroupCollapseAll => t.settings.group != crate::config::GroupBy::None,
         _ => true,
@@ -2766,6 +2767,8 @@ pub(crate) enum Opt {
     Picker,
     SingleInstance,
     Meaning,
+    RememberSearches,
+    GroupSearchByFolder,
     MeaningFolders,
     MeaningPictures,
     ConfigFile,
@@ -2900,6 +2903,8 @@ pub(crate) const OPTS: &[(Opt, Section, &str, &str, &str)] = &[
     (Opt::InspectorFont, Section::Preview, "", "Inspector font", "For text previews; empty uses monospace."),
     (Opt::InspectorFontSize, Section::Preview, "", "Inspector font size", "Text size in previews."),
     (Opt::LineSpacing, Section::Preview, "", "Line spacing", "Room between lines of text and code."),
+    (Opt::RememberSearches, Section::Search, "", "Remember searches", "The last ten, under the empty search field."),
+    (Opt::GroupSearchByFolder, Section::Search, "", "Group results by folder", "Finds in subfolders under the folder each is in."),
     (Opt::Meaning, Section::Search, "", "Search by meaning", "Find files by topic, with a local Ollama model."),
     (Opt::MeaningFolders, Section::Search, "", "Folders to search", "Separated by commas; ~ is your home folder."),
     (Opt::MeaningPictures, Section::Search, "", "Include pictures", "Find pictures by what they show."),
@@ -3137,6 +3142,8 @@ fn opt_default(c: &mut crate::config::Config, o: Opt, reset: bool) -> bool {
         // Buttons, not settings.
         Opt::ConfigFile | Opt::ResetAll | Opt::Install | Opt::Updates | Opt::Tour | Opt::CustomActions => true,
         Opt::SingleInstance => f!(single_instance),
+        Opt::RememberSearches => f!(remember_searches),
+        Opt::GroupSearchByFolder => f!(group_search_by_folder),
         Opt::Meaning => f!(semantic_search),
         Opt::MeaningFolders => f!(semantic_folders),
         Opt::MeaningPictures => f!(semantic_pictures),
@@ -3289,6 +3296,8 @@ fn option_control_inner(ui: &mut Ui, app: &mut App, o: Opt, pal: &Palette, layou
         Opt::SelectionBoxes => toggle(ui, &mut c.selection_boxes, &pal),
         Opt::SystemIcons => toggle(ui, &mut c.system_icons, &pal),
         Opt::SingleInstance => toggle(ui, &mut c.single_instance, &pal),
+        Opt::RememberSearches => toggle(ui, &mut c.remember_searches, &pal),
+        Opt::GroupSearchByFolder => toggle(ui, &mut c.group_search_by_folder, &pal),
         Opt::Meaning => toggle(ui, &mut c.semantic_search, &pal),
         Opt::MeaningPictures => toggle(ui, &mut c.semantic_pictures, &pal),
         Opt::GitPictures => toggle(ui, &mut c.github_pictures, &pal),
@@ -4147,8 +4156,8 @@ fn zoom(app: &mut App, ctx: &egui::Context, panel: u64, anchor: Pos2) -> bool {
     if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
         return false;
     }
-    // Opens above the footer chip, hanging from its lower edge whatever the Spacing. The
-    // icons' size on a slider at the top (its marks at M, L and XL); under it every view
+    // Mochi: hangs from the toolbar button (`anchor` its lower right corner), the menu's
+    // right edge under the button's. The icons' size on a slider at the top (its marks at M, L and XL); under it every view
     // as a row, the one shown under a highlight that slides to the one picked. Columns
     // and Stack, which have no size, after a rule.
     let w = 176.0;
@@ -4161,7 +4170,7 @@ fn zoom(app: &mut App, ctx: &egui::Context, panel: u64, anchor: Pos2) -> bool {
     let last: f32 = if z >= 0.3 - 1e-3 { z } else { ctx.data(|d| d.get_temp(last_id)).unwrap_or(0.3) };
     ctx.data_mut(|d| d.insert_temp(last_id, last));
     let (mut set_columns, mut set_stack) = (false, false);
-    let (_, rect) = anchored_from(ctx, "zoom", pos2(anchor.x - w + 30.0, anchor.y - 10.0), Align2::LEFT_BOTTOM, w, &pal, |ui| {
+    let (_, rect) = anchored_from(ctx, "zoom", pos2(anchor.x - w, anchor.y + 4.0), Align2::LEFT_TOP, w, &pal, |ui| {
         let cw = w - 16.0;
         let mut set = None;
         let mut iz = last;
@@ -6563,9 +6572,8 @@ fn quick_menu(app: &mut App, ctx: &egui::Context, panel: Option<(u64, Pos2)>) ->
         return false;
     }
     if let Some((p, a)) = view_at {
-        // The view chooser hangs from its lower edge (it opened above the status bar):
-        // from the toolbar its lower edge goes about its own height below the button.
-        app.popup = Popup::zoom(p, pos2(a.x - 200.0, a.y + 300.0));
+        // Mochi: under the ⋮ button, as the view button's own.
+        app.popup = Popup::zoom(p, a);
         return false;
     }
     !clicked_outside(ctx, rect)

@@ -193,6 +193,10 @@ pub struct Config {
     pub show_readme: bool,
     /// Mochi: typing a search walks the subfolders too (else it narrows this folder only).
     pub search_subfolders: bool,
+    /// Mochi: the last searches offered under the empty search field.
+    pub remember_searches: bool,
+    /// Mochi: a search through the subfolders shows its finds under their folders.
+    pub group_search_by_folder: bool,
     /// The height its card was dragged to, in points (0: its own).
     pub readme_height: f32,
     /// Folder sizes: master switch plus one switch per kind of drive.
@@ -291,6 +295,8 @@ impl Default for Config {
             share_without_place: false,
             show_readme: true,
             search_subfolders: true,
+            remember_searches: true,
+            group_search_by_folder: true,
             readme_height: 0.0,
             folder_sizes: true,
             sizes_ssd: true,
@@ -507,6 +513,9 @@ pub enum GroupBy {
     Tag,
     /// By the month a photo was taken or a film made, newest first.
     Taken,
+    /// Mochi: a flattened listing (a search through the subfolders) by the folder each
+    /// item is in.
+    Folder,
     /// Downloads by the site they came from (what the browser wrote on them).
     Origin,
 }
@@ -646,6 +655,8 @@ pub struct UserData {
     pub pinned: Vec<PathBuf>,
     /// Folders whose README was closed.
     pub readme_hidden: Vec<PathBuf>,
+    /// Mochi: searches typed in the search field, newest first.
+    pub searches: Vec<String>,
 }
 
 impl UserData {

@@ -42,6 +42,7 @@ mod copyto;
 mod convert;
 mod devtools;
 mod dither;
+mod doctext;
 mod glow;
 mod drives;
 mod dupes;
@@ -224,6 +225,14 @@ fn windows_startup() {
 }
 
 fn main() {
+    // Mochi: reading one document's words for the contents search (doctext.rs).
+    {
+        let mut a = std::env::args_os().skip(1);
+        if a.next().as_deref() == Some(std::ffi::OsStr::new("--doc-text")) {
+            let p = a.next().map(PathBuf::from).unwrap_or_default();
+            std::process::exit(doctext::main(&p));
+        }
+    }
     // Windows: Mochi run as its own bsdtar or bsdcat by the archive code (win/ziptool.rs).
     #[cfg(windows)]
     {

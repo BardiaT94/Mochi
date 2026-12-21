@@ -25,6 +25,26 @@ pub struct Panel {
     /// Where the status bar's branch chip was drawn last frame (the branch menu opens
     /// above it).
     pub branch_chip: Option<Rect>,
+    /// Mochi: the recent searches under the empty search field.
+    pub searches: SearchMenu,
+}
+
+/// Mochi: the recent searches offered under the empty search field.
+#[derive(Default)]
+pub struct SearchMenu {
+    /// Drawn last frame: the arrows, Enter and Delete go to it.
+    pub open: bool,
+    /// The entry the arrows are on.
+    pub sel: Option<usize>,
+    /// Where it was drawn (a click on it keeps it as the field lets go of the keyboard).
+    pub rect: Option<Rect>,
+    /// Closed by Escape, until the field is left or typed in.
+    pub closed: bool,
+    /// The search in the field, and when it last changed: kept once it ends.
+    pub last: String,
+    pub last_at: Option<std::time::Instant>,
+    /// Chosen: put in the field on the next frame.
+    pub pick: Option<String>,
 }
 
 impl Panel {
@@ -43,6 +63,7 @@ impl Panel {
             inspector_rect: None,
             line_hint: None,
             branch_chip: None,
+            searches: SearchMenu::default(),
         }
     }
     /// Pinned tabs first, each side in its own order, the active tab still active.

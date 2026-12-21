@@ -1690,6 +1690,7 @@ impl App {
             show_system: self.cfg.show_system,
             folders_first: self.cfg.folders_first,
             recents_on_top: self.cfg.recents_on_top,
+            group_by_folder: self.cfg.group_search_by_folder,
             recents,
             pinned: &self.pinned_set,
             stats,
@@ -1710,6 +1711,10 @@ impl App {
                 if only.as_ref().map(std::rc::Rc::as_ptr) != t.git_only_from.as_ref().map(std::rc::Rc::as_ptr) {
                     t.git_only = only.as_ref().map(|r| std::sync::Arc::new(r.marks.keys().cloned().collect()));
                     t.git_only_from = only;
+                    t.dirty = true;
+                }
+                // Mochi: Group results by folder switched in Options.
+                if t.flatten && t.built_by_folder != self.cfg.group_search_by_folder {
                     t.dirty = true;
                 }
                 if t.dirty || t.built_tree != t.tree_active() {
@@ -2050,6 +2055,12 @@ impl App {
                 // Filter box: arrows/enter drive the list; plain typing stays in the box.
                 if filter_focus {
                     if let commands::Input::Key(k) = chord.input {
+                        // Mochi: the recent searches under the empty field take the arrows,
+                        // Enter, Delete and Escape while they are shown.
+                        if !chord.ctrl && !chord.alt && self.search_menu_key(k) {
+                            consumed.push(n);
+                            continue;
+                        }
                         if !chord.ctrl && !chord.alt {
                             match k {
                                 Key::ArrowDown | Key::ArrowUp | Key::PageDown | Key::PageUp => {
@@ -2768,7 +2779,7 @@ impl App {
                 t.dirty = true;
                 t.scroll_to_cursor = true;
             }
-            Cmd::GroupNone | Cmd::GroupName | Cmd::GroupType | Cmd::GroupDate | Cmd::GroupCreated | Cmd::GroupAccessed | Cmd::GroupSize | Cmd::GroupItems | Cmd::GroupUsage | Cmd::GroupDeleted | Cmd::GroupOriginal | Cmd::GroupFree | Cmd::GroupFs | Cmd::GroupFull => {
+            Cmd::GroupNone | Cmd::GroupName | Cmd::GroupType | Cmd::GroupDate | Cmd::GroupCreated | Cmd::GroupAccessed | Cmd::GroupSize | Cmd::GroupItems | Cmd::GroupUsage | Cmd::GroupDeleted | Cmd::GroupOriginal | Cmd::GroupFree | Cmd::GroupFs | Cmd::GroupFull | Cmd::GroupFolder => {
                 let t = self.tab();
                 t.settings.group = cmd.group_key().unwrap_or_default();
                 t.collapsed_groups.clear();
@@ -3587,6 +3598,52 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Mochi: a key for the recent searches when they are shown; true when it was theirs.
+    fn search_menu_key(&mut self, k: Key) -> bool {
+        let n = self.ud.searches.len();
+        let id = self.active;
+        let Some(m) = self.panels.get_mut(&id).map(|p| &mut p.searches).filter(|m| m.open && n > 0) else { return false };
+        let sel = m.sel.filter(|&i| i < n);
+        match k {
+            Key::ArrowDown => m.sel = Some(sel.map_or(0, |i| (i + 1).min(n - 1))),
+            Key::ArrowUp => m.sel = sel.and_then(|i| i.checked_sub(1)),
+            Key::Enter if sel.is_some() => {
+                m.pick = sel.map(|i| self.ud.searches[i].clone());
+                m.sel = None;
+            }
+            Key::Delete if sel.is_some() => {
+                let i = sel.unwrap_or(0);
+                self.ud.searches.remove(i);
+                self.ud_dirty = true;
+                m.sel = if self.ud.searches.is_empty() { None } else { Some(i.min(self.ud.searches.len() - 1)) };
+            }
+            Key::Escape => {
+                m.closed = true;
+                m.sel = None;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Mochi: keep a search among the recent ones (newest first, ten at most); one that
+    /// only went on typing the newest replaces it.
+    pub fn remember_search(&mut self, q: String) {
+        if !self.cfg.remember_searches || q.chars().count() < 2 {
+            return;
+        }
+        if self.ud.searches.first().is_some_and(|f| q.starts_with(f.as_str()) || f.starts_with(q.as_str()) && f.len() > q.len()) {
+            if self.ud.searches[0].len() > q.len() {
+                return;
+            }
+            self.ud.searches.remove(0);
+        }
+        self.ud.searches.retain(|s| *s != q);
+        self.ud.searches.insert(0, q);
+        self.ud.searches.truncate(10);
+        self.ud_dirty = true;
     }
 
     pub fn focus_panel(&mut self, id: u64) {
