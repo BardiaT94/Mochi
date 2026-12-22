@@ -39,11 +39,22 @@ not code-signed yet, so Windows may warn you the first time: choose **More info*
 
 ### Linux (x86_64)
 
-| System | Install |
-| :--- | :--- |
-| Debian, Ubuntu, Mint | download the `.deb`, then `sudo apt install ./mochi_*_amd64.deb` |
-| Fedora | download the `.rpm`, then `sudo dnf install ./mochi-*.x86_64.rpm` |
-| Any other | download `mochi-linux-x86_64`, then `chmod +x mochi-linux-x86_64 && ./mochi-linux-x86_64 --install` |
+On Debian, Ubuntu, Mint, Fedora or Arch, this adds
+[Mochi's package repository](https://github.com/BardiaT94/mochi-packages) and installs it:
+
+```sh
+curl -fsSL https://bardiat94.github.io/mochi-packages/install.sh | sh
+```
+
+From then on Mochi is a normal package (`mochi`) that `apt`, `dnf` or `pacman` keeps up to
+date. To add the repository yourself, see
+[the steps by hand](https://github.com/BardiaT94/mochi-packages#by-hand).
+
+On any other distribution, download `mochi-linux-x86_64`, then:
+
+```sh
+chmod +x mochi-linux-x86_64 && ./mochi-linux-x86_64 --install
+```
 
 Mochi needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12) and OpenGL. Some previews and
 archive types use programs you may already have, such as `ffmpeg`, `poppler`, `7z` and
@@ -51,14 +62,21 @@ archive types use programs you may already have, such as `ffmpeg`, `poppler`, `7
 
 ### macOS 11 or newer
 
-Open `Mochi.dmg` and drag Mochi to Applications. It runs on Apple silicon and Intel. It is
-not notarized by Apple, so macOS stops it the first time: open it once, then go to
+With [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask bardiat94/mochi/mochi-file-manager
+```
+
+Or open `Mochi.dmg` and drag Mochi to Applications. It runs on Apple silicon and Intel.
+
+Mochi is not notarized by Apple, so macOS stops it the first time: open it once, then go to
 **System Settings > Privacy & Security** and click **Open Anyway**.
 
 ## Updates
 
 Mochi looks for a new version once a day and offers it in the ⋮ menu. The Microsoft Store
-updates its own copy.
+updates its own copy, and a Linux package can also be updated by your package manager.
 
 ## Privacy
 
