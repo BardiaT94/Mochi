@@ -1,10 +1,10 @@
 # AI bug reports
 
-Using an AI to find a bug in Maia, or work out its cause, is fine. This page exists so
+Using an AI to find a bug in Mochi, or work out its cause, is fine. This page exists so
 the maintainer can trust the report: it asks what the AI did, what a person checked, and
 what proves each claim. An AI-assisted issue without the report below will be closed.
 
-Maia doesn't take pull requests (see [CONTRIBUTING.md](CONTRIBUTING.md)). A fix you
+Mochi doesn't take pull requests (see [CONTRIBUTING.md](CONTRIBUTING.md)). A fix you
 suggest, in words or in code, is read as a description; the fix that ships is written
 from scratch.
 
@@ -29,13 +29,13 @@ Read this before you write anything.
   the setting or the other feature that breaks it. Report what you tried.
 - Read the comments at the top of the files you blame; the traps that bite are written
   there.
-- Run Maia only somewhere it can't touch a real home folder or desktop (below). Never
+- Run Mochi only somewhere it can't touch a real home folder or desktop (below). Never
   open windows on, or send input to, the desktop of the person running you.
 
 ## Showing it
 
 Anything a user can see needs a picture of it: a screenshot, a GIF or a short video. If
-you tried a fix, show before and after, made the same way both times. Run Maia somewhere
+you tried a fix, show before and after, made the same way both times. Run Mochi somewhere
 safe; any of these does:
 
 - **The simulated user** (no window at all). `MAIA_SIM_SHOTS=shots tools/sim.sh <journey>`
@@ -58,7 +58,7 @@ safe; any of these does:
 
 For every picture or video:
 
-- Show which build it is: the version or commit in the caption, or About Maia in the
+- Show which build it is: the version or commit in the caption, or About Mochi in the
   shot.
 - Keep it short: a GIF or video under 30 seconds and 10 MB.
 - Nothing personal in it: no real home folder, user name, email or other windows.
@@ -80,7 +80,7 @@ line. "No", "none" and "not run" are fine answers; leaving a line out isn't.
 
 ### The problem
 - What happens: <the behaviour, as a user sees it>
-- Maia version: <version and commit, e.g. 0.6.0 at 419b571>, <how it was installed or
+- Mochi version: <version and commit, e.g. 1.0.19 at 8fab2d9>, <how it was installed or
   built>
 - System: <distribution, desktop, Wayland or X11>
 - Steps: <numbered steps that make it happen, from a fresh start>

@@ -194,7 +194,7 @@ use std::path::PathBuf;
 
 
 
-const HELP: &str = "Mochi: Maia's file manager, redesigned in Catppuccin
+const HELP: &str = "Mochi: a calm file manager with split panels, deep search and a built-in terminal
 
 Usage: mochi [OPTIONS] [PATH...]
 

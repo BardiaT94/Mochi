@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Read [AI-CONTRIBUTING.md](https://github.com/yappologistic/Maia/blob/main/AI-CONTRIBUTING.md)
+        Read [AI-CONTRIBUTING.md](https://github.com/BardiaT94/Mochi/blob/main/AI-CONTRIBUTING.md)
         first. A claim without proof counts as not shown. "No", "none" and "not run" are
         fine answers; empty ones aren't. Code here is read as a description: any fix is
         written from scratch.
@@ -60,7 +60,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: Maia version
+      label: Mochi version
       description: Version and commit, and how it was installed or built.
       placeholder: 0.6.0 at 419b571, cargo build --release
     validations:

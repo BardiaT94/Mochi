@@ -68,7 +68,7 @@ const COPYPATH: &[u8] = include_bytes!("../assets/tour/copypath.webp");
 pub const WELCOME: &[Page] = &[
     Page {
         title: "Welcome to Mochi",
-        text: "A file manager to drive from the keyboard, with the mouse there when you want it. A few choices, then a short look around.",
+        text: "Your files in soft colours, with search, previews and a terminal close at hand. A few choices, then a short look around.",
         body: Body::Hero,
         keys: &[],
     },

@@ -4131,7 +4131,7 @@ fn updates_through_packages() {
         String::from_utf8_lossy(&out.stdout).split_whitespace().next().unwrap().to_string()
     };
     let (deb, rpm, app) = (Installed::Deb.package("v9.9.9").unwrap(), Installed::Rpm.package("v9.9.9").unwrap(), Installed::AppImage(PathBuf::new()).package("v9.9.9").unwrap());
-    assert!(deb.starts_with("maia_9.9.9_") && deb.ends_with(".deb") && rpm.starts_with("maia-9.9.9-1.") && app.starts_with("Maia-9.9.9-"));
+    assert!(deb.starts_with("mochi_9.9.9_") && deb.ends_with(".deb") && rpm.starts_with("mochi-9.9.9-1.") && app.starts_with("Mochi-9.9.9-"));
     let names = [crate::update::ASSET.to_string(), crate::update::SUMS.to_string(), deb.clone(), rpm.clone(), app.clone(), "SHA256SUMS".into()];
     let json = format!(r#"{{"tag_name":"v9.9.9","body":"","assets":[{}]}}"#, names.iter().map(|n| format!(r#"{{"name":"{n}","browser_download_url":"https://github.com/BardiaT94/Mochi/releases/download/v9.9.9/{n}"}}"#)).collect::<Vec<_>>().join(","));
     let r = parse_release(json.as_bytes()).expect("a release");
@@ -4189,10 +4189,10 @@ fn updates_through_packages() {
         };
         let keep = format!("echo \"$0 $*\" >> {0}/log; cp \"$2\" {0}/installed", f.display());
         if owner == "dpkg" {
-            script("dpkg-query", "echo \"maia: $2\"");
+            script("dpkg-query", "echo \"mochi: $2\"");
             script("dpkg", &keep);
         } else {
-            script("rpm", &format!("[ \"$1\" = -qf ] && {{ printf maia; exit 0; }}\n{keep}"));
+            script("rpm", &format!("[ \"$1\" = -qf ] && {{ printf mochi; exit 0; }}\n{keep}"));
         }
         script("pkexec", &format!("echo \"pkexec $*\" >> {0}/log; [ -e {0}/deny ] && exit 126; exec \"$@\"", f.display()));
         f

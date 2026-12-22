@@ -79,13 +79,13 @@ pub enum Installed {
 }
 
 impl Installed {
-    /// The release's file for this kind of install ("maia_0.4.0_amd64.deb").
+    /// The release's file for this kind of install ("mochi_1.0.19_amd64.deb").
     pub fn package(&self, version: &str) -> Option<String> {
         let v = version.trim_start_matches(['v', 'V']);
         match self {
-            Installed::AppImage(_) => Some(format!("Maia-{v}-{ARCH}.AppImage")),
-            Installed::Deb => Some(format!("maia_{v}_{DEB_ARCH}.deb")),
-            Installed::Rpm => Some(format!("maia-{v}-1.{ARCH}.rpm")),
+            Installed::AppImage(_) => Some(format!("Mochi-{v}-{ARCH}.AppImage")),
+            Installed::Deb => Some(format!("mochi_{v}_{DEB_ARCH}.deb")),
+            Installed::Rpm => Some(format!("mochi-{v}-1.{ARCH}.rpm")),
             Installed::Own | Installed::Elsewhere(_) => None,
         }
     }
@@ -110,7 +110,7 @@ fn running_appimage(exe: &Path) -> Option<PathBuf> {
 }
 
 /// How `exe` was installed. Asks dpkg and rpm, so it runs on a thread: a package's
-/// program is one its manager lists as owned by the package "maia".
+/// program is one its manager lists as owned by the package "mochi".
 pub fn installed(exe: &Path, appimage: Option<&Path>, tools: Option<&crate::drives::Tools>) -> Installed {
     if let Some(a) = appimage {
         let dir = a.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -129,11 +129,11 @@ pub fn installed(exe: &Path, appimage: Option<&Path>, tools: Option<&crate::driv
             c.args(args).arg(exe);
             crate::media::output(c, Duration::from_secs(10)).map(|o| String::from_utf8_lossy(&o).trim().to_string()).unwrap_or_default()
         };
-        // "maia: /usr/bin/maia"
-        if ask("dpkg-query", &["-S"]).split(':').next() == Some("maia") {
+        // "mochi: /usr/bin/mochi"
+        if ask("dpkg-query", &["-S"]).split(':').next() == Some(crate::mochi::BIN) {
             return Installed::Deb;
         }
-        if ask("rpm", &["-qf", "--queryformat", "%{NAME}"]) == "maia" {
+        if ask("rpm", &["-qf", "--queryformat", "%{NAME}"]) == crate::mochi::BIN {
             return Installed::Rpm;
         }
     }

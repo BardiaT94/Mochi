@@ -1,0 +1,28 @@
+# Maintainer: BardiaT94 <BardiaT94@users.noreply.github.com>
+pkgname=mochi-bin
+pkgver=1.0.19
+pkgrel=1
+pkgdesc="Calm file manager with split panels, deep search and a built-in terminal"
+arch=('x86_64')
+url="https://github.com/BardiaT94/Mochi"
+license=('GPL-3.0-or-later')
+depends=('glibc' 'gcc-libs' 'libglvnd' 'libxkbcommon' 'fontconfig')
+optdepends=('ffmpeg: video, sound and music tags'
+            'poppler: PDF previews'
+            'libarchive: archives'
+            '7zip: more archive types'
+            'imagemagick: edit and convert pictures'
+            'git: branches, history and changes'
+            'udisks2: mount and eject drives'
+            'xdg-desktop-portal: use Mochi as the Open and Save dialog')
+provides=('mochi')
+conflicts=('mochi')
+options=('!strip' '!debug')
+source=("mochi-$pkgver::$url/releases/download/v$pkgver/mochi-linux-x86_64"
+        "Mochi-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP'
+            'SKIP')
+
+package() {
+  DESTDIR="$pkgdir" "$srcdir/Mochi-$pkgver/tools/linux-packages.sh" "$srcdir/mochi-$pkgver" "$pkgver"
+}

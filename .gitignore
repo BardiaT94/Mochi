@@ -37,6 +37,9 @@
 # The tour's films: built into the binary, made by tools/tour-media.sh.
 !/assets/tour/
 !/assets/tour/*.webp
+# Mochi: the README's pictures.
+!/assets/screenshots/
+!/assets/screenshots/*.png
 
 !/tools/
 /tools/**
@@ -46,6 +49,7 @@
 !/tools/notices.py
 !/tools/tour-media.sh
 !/tools/package.sh
+!/tools/linux-packages.sh
 !/tools/labels.sh
 !/tools/win-build.sh
 !/tools/winget.sh
@@ -66,6 +70,10 @@
 /packaging/**
 !/packaging/*.desktop
 !/packaging/*.metainfo.xml
+!/packaging/linux/
+!/packaging/linux/*
+!/packaging/aur/
+!/packaging/aur/PKGBUILD
 !/packaging/windows/
 !/packaging/windows/mochi.nsi
 !/packaging/windows/msix/

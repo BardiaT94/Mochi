@@ -7300,7 +7300,7 @@ mod journeys {
         let _ = std::fs::remove_dir_all(&tools);
         std::fs::create_dir_all(&tools).unwrap();
         for (name, body) in [
-            ("dpkg-query", "echo \"maia: $2\"".to_string()),
+            ("dpkg-query", "echo \"mochi: $2\"".to_string()),
             ("dpkg", format!("cp \"$2\" {}/installed", tools.display())),
             ("pkexec", format!("echo \"pkexec $*\" >> {}/log; sleep 1; exec \"$@\"", tools.display())),
         ] {

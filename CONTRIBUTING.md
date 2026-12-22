@@ -1,33 +1,30 @@
-# Contributing to Maia
+# Contributing to Mochi
 
-Maia doesn't take pull requests: all of its code is written by its maintainer. Bug
-reports and ideas are very welcome as issues, and they shape what gets fixed and built
-next.
+The most useful things you can send are bug reports and ideas. Please open an issue
+before writing code, so nobody's work is wasted.
 
 ## Reporting a bug
 
-Use the **Bug report** issue form. It asks for:
+Use the **Bug report** form and say:
 
-- Maia's version (`maia --version`, or About Maia in the command palette) and how you
-  installed it.
-- Your distribution, desktop, and whether it runs Wayland or X11.
-- What you did, what you expected and what happened. Steps that make it happen again
-  are worth more than anything else.
-- A screenshot or a short recording if it's about how something looks or moves. Check
-  it for anything personal first.
+- which version you have (`mochi --version`, or About Mochi in the command palette) and how
+  you installed it;
+- your system: Windows or macOS version, or your Linux distribution, desktop, and whether
+  it runs Wayland or X11;
+- what you did, what you expected, and what happened. Steps that make it happen again help
+  most;
+- a screenshot or a short recording if it is about how something looks or moves. Check it
+  for anything personal first.
 
-If you've found the cause, say where it is and why. Code in an issue is read as a
-description of the fix: the fix itself is written from scratch, so please don't expect
-it to be merged as you wrote it.
+If the bug is also in [Maia](https://github.com/yappologistic/Maia), which Mochi is based
+on, please say so.
 
 ## Ideas
 
-Use the **Idea** issue form. Say what you're trying to do and where Maia gets in the
-way, before what the feature should look like. Maia stays small on purpose, so some good
-ideas won't fit.
+Use the **Idea** form. Say what you are trying to do and where Mochi gets in the way,
+before what the feature should look like.
 
 ## Using AI
 
-Reports found or written with an AI are welcome. They use the **AI bug report** form
-and follow [AI-CONTRIBUTING.md](AI-CONTRIBUTING.md), which asks for proof of what's
-claimed.
+Reports found or written with an AI are welcome. They use the **AI bug report** form and
+follow [AI-CONTRIBUTING.md](AI-CONTRIBUTING.md), which asks for proof of what is claimed.

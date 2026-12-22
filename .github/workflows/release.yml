@@ -190,6 +190,49 @@ jobs:
           gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Mochi $VERSION" --notes "$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")"
           gh release upload "$GITHUB_REF_NAME" --clobber out-mac/Mochi.dmg out-mac/Mochi.dmg.sha256 out-mac/Mochi-macos.zip out-mac/Mochi-macos.zip.sha256
 
+  # The .deb and .rpm, packed from the Linux program mochi.sh put on the release and tried
+  # on Debian's and Fedora's own package managers before they are added. Started by hand, it
+  # packs the latest release's program, as a test.
+  linux-packages:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pack
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag=$GITHUB_REF_NAME
+            for i in $(seq 60); do
+              gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx mochi-linux-x86_64.sha256 && break
+              sleep 20
+            done
+          fi
+          gh release download $tag -p mochi-linux-x86_64 -p mochi-linux-x86_64.sha256
+          sha256sum -c mochi-linux-x86_64.sha256
+          chmod +x mochi-linux-x86_64
+          command -v rpmbuild || { sudo apt-get update; sudo apt-get install -y --no-install-recommends rpm; }
+          v=$(./mochi-linux-x86_64 --version | cut -d' ' -f2)
+          sh tools/linux-packages.sh mochi-linux-x86_64 "$v" out-linux
+      - name: Install them on Ubuntu 22.04, Debian 12 and Fedora
+        run: |
+          for i in ubuntu:22.04 debian:12; do
+            docker run --rm -v "$PWD/out-linux:/p:ro" "$i" sh -ec 'apt-get update -qq; apt-get install -y -qq --no-install-recommends /p/*.deb > /dev/null; mochi --version; test -f /usr/share/applications/io.github.bardiat94.Mochi.desktop; apt-get remove -y -qq mochi > /dev/null; test ! -e /usr/bin/mochi'
+          done
+          docker run --rm -v "$PWD/out-linux:/p:ro" fedora:latest sh -ec 'dnf install -y -q --setopt=install_weak_deps=False /p/*.rpm; mochi --version; dnf remove -y -q mochi; test ! -e /usr/bin/mochi'
+      - name: Keep the files (test build)
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mochi-linux-packages
+          path: out-linux/
+      - name: Add to the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" --clobber out-linux/*
+
   # The Store's package, packed with the Windows SDK's MakeAppx (unsigned: the Store signs
   # it). Kept as the run's artifact `Mochi-store-msix`, uploaded to Partner Center by hand.
   msix:

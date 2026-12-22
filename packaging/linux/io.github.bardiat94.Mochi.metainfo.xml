@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.bardiat94.Mochi</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Mochi</name>
+  <summary>Calm file manager with split panels and deep search</summary>
+  <description>
+    <p>Mochi is a file manager in soft Catppuccin colours. Open two folders side by side,
+    search every subfolder and inside documents, preview files beside the list, and keep a
+    terminal under your files that follows the folder you are in.</p>
+  </description>
+  <launchable type="desktop-id">io.github.bardiat94.Mochi.desktop</launchable>
+  <url type="homepage">https://github.com/BardiaT94/Mochi</url>
+  <url type="bugtracker">https://github.com/BardiaT94/Mochi/issues</url>
+  <developer id="io.github.bardiat94">
+    <name>BardiaT94</name>
+  </developer>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/BardiaT94/Mochi/main/assets/screenshots/split.png</image>
+    </screenshot>
+  </screenshots>
+  <categories>
+    <category>System</category>
+    <category>FileTools</category>
+  </categories>
+  <provides>
+    <binary>mochi</binary>
+    <mediatype>inode/directory</mediatype>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

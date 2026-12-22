@@ -92,7 +92,7 @@ pub fn install() -> Result<String, String> {
     place_icon(&hicolor()).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(desktop_path().parent().unwrap()).map_err(|e| e.to_string())?;
     let desktop = format!(
-        "[Desktop Entry]\nType=Application\nName={name}\nGenericName=File Manager\nComment=Maia's file manager, redesigned in Catppuccin\nExec={} %U\nIcon={id}\nTerminal=false\nCategories=System;FileTools;FileManager;\nMimeType=inode/directory;\nKeywords=files;folders;explorer;browser;mochi;\nStartupWMClass={id}\nActions=new-window;\n\n[Desktop Action new-window]\nName=New Window\nExec={} --window \"{}\"\n",
+        "[Desktop Entry]\nType=Application\nName={name}\nGenericName=File Manager\nComment=Browse, search and preview your files\nExec={} %U\nIcon={id}\nTerminal=false\nCategories=System;FileTools;FileManager;\nMimeType=inode/directory;\nKeywords=files;folders;explorer;browser;mochi;\nStartupWMClass={id}\nActions=new-window;\n\n[Desktop Action new-window]\nName=New Window\nExec={} --window \"{}\"\n",
         bin.display(),
         bin.display(),
         crate::fsx::home().display(),

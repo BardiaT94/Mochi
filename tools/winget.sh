@@ -58,8 +58,8 @@ PackageName: Mochi
 PackageUrl: https://github.com/BardiaT94/Mochi
 License: GPL-3.0-or-later
 LicenseUrl: https://github.com/BardiaT94/Mochi/blob/HEAD/LICENSE
-ShortDescription: A fast, keyboard-first file manager with a Catppuccin look.
-Description: Mochi is a redesign of the Maia file manager (Rust, egui) with split panels, tabs, live search in subfolders, previews, a built-in terminal pane and coloured folders with symbols.
+ShortDescription: A calm file manager with split panels, deep search and a built-in terminal.
+Description: Mochi is a file manager with split panels, tabs, search in subfolders and inside documents, previews, a built-in terminal and folders with their own colour and symbol, in soft Catppuccin colours.
 Tags:
 - file-manager
 - files

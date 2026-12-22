@@ -1,32 +1,89 @@
 # Mochi
 
-Mochi is [Maia](https://github.com/yappologistic/Maia), the fast keyboard-first file
-manager, redesigned in Catppuccin. One code base builds it for Linux, Windows and macOS.
+Mochi is a file manager for Linux, Windows and macOS. It has soft Catppuccin colours,
+rounded shapes, two folders side by side when you want them, and a terminal under your
+files that follows you from folder to folder.
+
+![Two folders side by side in Mochi, each with its own preview](assets/screenshots/split.png)
+
+## What it does
+
+- **Search that looks everywhere.** Type in the search bar and Mochi searches the folder
+  and everything below it. One switch makes it read inside files too, including PDF,
+  Word, PowerPoint, Excel, OpenDocument and EPUB.
+- **Split panels and tabs.** Open two folders next to each other and drag between them.
+- **Previews.** Pictures, text, code, Markdown, PDF, fonts and more, beside the list.
+- **A terminal in the window.** It opens under your files and goes to the folder you are in.
+- **Git.** See the branch, the history and the changed files. Commit, pull and push from
+  the branch menu.
+- **Folders you can recognise.** Give a folder its own colour and symbol.
+- **Persian and Arabic.** Names read right to left with their letters joined, in the list
+  and in the terminal.
+- **Your colours.** Four Catppuccin themes, light and dark, with 14 accents.
+- **Undo.** Copies and moves run in the background, and you can take them back.
+
+![Photos as thumbnails in Mochi, with a preview](assets/screenshots/photos.png)
 
 ## Install
 
-Everything is on the [latest release](https://github.com/BardiaT94/Mochi/releases/latest).
+Every file below is on the [latest release](https://github.com/BardiaT94/Mochi/releases/latest).
 
-- **Linux** (x86_64): download `mochi-linux-x86_64`, then
-  `chmod +x mochi-linux-x86_64 && ./mochi-linux-x86_64 --install`.
-- **Windows** 10 (1809) or 11, 64-bit: download `MochiSetup.exe` and run it. It installs
-  for your user only, with no admin rights, and adds Mochi to the Start menu. Until the
-  installer is code-signed, SmartScreen warns the first time: choose "More info", then
-  "Run anyway". `mochi-windows.zip` holds the same program without an installer. On a PC
-  without a working OpenGL driver (a virtual machine, Remote Desktop), Mochi starts its
-  bundled software renderer by itself.
-- **macOS** 11 or newer, Apple silicon or Intel: download `Mochi.dmg`, open it and drag
-  Mochi to Applications. It is not notarized by Apple yet, so the first start is refused
-  once: open it, then in System Settings > Privacy & Security click "Open Anyway".
+### Windows 10 or 11
 
-Once installed, Mochi looks for new versions once a day and offers them in its ⋮ menu.
+Get [Mochi File Manager](https://apps.microsoft.com/detail/9NV0600NZ14X) from the
+Microsoft Store, which also keeps it up to date.
 
-## Build
+Or run `MochiSetup.exe`. It installs for your user only and needs no admin rights. It is
+not code-signed yet, so Windows may warn you the first time: choose **More info**, then
+**Run anyway**. `mochi-windows.zip` is the same program without an installer.
 
-`cargo build` on Linux. Windows is cross-compiled from Linux: see [WINDOWS.md](WINDOWS.md)
-for how the port is organised and how to build the installer. The Mac app is built on a
-Mac: see [MACOS.md](MACOS.md). Windows and macOS releases are built by GitHub Actions
-([release.yml](.github/workflows/release.yml)) from a tagged commit.
+### Linux (x86_64)
+
+| System | Install |
+| :--- | :--- |
+| Debian, Ubuntu, Mint | download the `.deb`, then `sudo apt install ./mochi_*_amd64.deb` |
+| Fedora | download the `.rpm`, then `sudo dnf install ./mochi-*.x86_64.rpm` |
+| Any other | download `mochi-linux-x86_64`, then `chmod +x mochi-linux-x86_64 && ./mochi-linux-x86_64 --install` |
+
+Mochi needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12) and OpenGL. Some previews and
+archive types use programs you may already have, such as `ffmpeg`, `poppler`, `7z` and
+`git`. Without them the rest of Mochi works as usual.
+
+### macOS 11 or newer
+
+Open `Mochi.dmg` and drag Mochi to Applications. It runs on Apple silicon and Intel. It is
+not notarized by Apple, so macOS stops it the first time: open it once, then go to
+**System Settings > Privacy & Security** and click **Open Anyway**.
+
+## Updates
+
+Mochi looks for a new version once a day and offers it in the ⋮ menu. The Microsoft Store
+updates its own copy.
+
+## Privacy
+
+Mochi sends no data about you or your files. It uses the network only:
+
+- once a day, to ask api.github.com whether there is a newer version (set
+  `auto_update_check` to `false` in the settings file to stop this);
+- when you ask it to, for example to connect to a server or open a web link.
+
+## Build it yourself
+
+You need Rust 1.88 or newer.
+
+```sh
+git clone https://github.com/BardiaT94/Mochi.git
+cd Mochi
+cargo build --release
+./target/release/maia --install
+```
+
+The Rust package is still called `maia`, so the built file has that name; `--install`
+installs it as `mochi`. [WINDOWS.md](WINDOWS.md) and [MACOS.md](MACOS.md) cover the other
+two systems.
+
+Found a bug or have an idea? [Open an issue](https://github.com/BardiaT94/Mochi/issues).
 
 ## Code signing policy
 
@@ -39,138 +96,14 @@ certificate by [SignPath Foundation](https://signpath.org).
 Only builds made by this repository's GitHub Actions workflow from a tagged release are
 signed.
 
-### Privacy
+## Credits and license
 
-Mochi sends no data about you or your files. It contacts the network only:
+Mochi began as a fork of [Maia](https://github.com/yappologistic/Maia) by yappologistic,
+and Maia's code is still at its core. The interface, the search, and the Windows and macOS
+versions are Mochi's own.
 
-- once a day, to ask api.github.com whether a newer release exists (turn this off with
-  `auto_update_check` in the settings file);
-- when you ask it to, for example to connect to a server or open a web link.
-
----
-
-The rest of this page is Maia's own README.
-
-# Maia
-
-A fast, keyboard-first file manager for Linux, written in Rust with egui. One binary
-of under 8 MB, drawn on the GPU, with split panels, tabs, live filtering, previews and
-background file operations.
-
-![Maia: a project's source files beside its git history](docs/maia.webp)
-
-<p align="center">
-  <a href="https://buymeacoffee.com/e_gurl">
-    <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Support Maia on Buy Me a Coffee" width="217" height="60">
-  </a>
-</p>
-
-## Install
-
-You need a Wayland or X11 desktop with OpenGL and glibc 2.35 or newer (Ubuntu 22.04,
-Debian 12, Fedora 36 and later). The
-[latest release](https://github.com/yappologistic/Maia/releases/latest) has each of
-these for x86_64 and ARM64:
-
-| Package | For |
-|---|---|
-| `maia_VERSION_amd64.deb` | Debian, Ubuntu, Mint, Pop!_OS: `sudo apt install ./maia_*.deb` |
-| `maia-VERSION-1.x86_64.rpm` | Fedora, RHEL, openSUSE: `sudo dnf install ./maia-*.rpm` |
-| `Maia-VERSION-x86_64.AppImage` | any distribution: make it executable and run it |
-| `maia-VERSION-linux-x86_64.tar.gz` | unpack and run `install.sh` (to `~/.local`, or `/usr/local` as root) |
-| `maia-linux-x86_64` | the program alone: run it with `--install` |
-
-To build it yourself you need Rust 1.88 or newer:
-
-```bash
-git clone https://github.com/yappologistic/Maia.git
-cd Maia
-cargo build --release
-./target/release/maia --install
-```
-
-`--install` puts Maia in `~/.local/bin` and your app launcher, and `--uninstall` takes
-it out again. To have other apps open folders in Maia, turn on Options > Startup &
-system > Default file manager, or run `maia --set-default`.
-
-Maia can also be the Open and Save dialog of apps that ask the desktop portal for a
-file: turn on Options > Startup & system > Open and save dialog, or run
-`maia --set-picker` (`--unset-picker` gives it back). Chromium, Electron, Flatpak apps
-and GTK 4.18 or later ask the portal by themselves; Firefox does with
-`widget.use-xdg-desktop-portal.file-picker` set to 1 in `about:config`, GTK 3 apps with
-`GTK_USE_PORTAL=1` and Qt apps with `QT_QPA_PLATFORMTHEME=xdgdesktopportal`.
-xdg-desktop-portal older than 1.20.1 finds Maia only when it came from the .deb or .rpm.
-The dialog's window class is `io.github.yappologistic.Maia.Picker`, for a window rule
-that floats it.
-
-Maia uses these when they are installed and works without them: `bsdtar` and `7z`
-(archives), `ffmpeg` (video, sound, music tags), poppler (PDFs), LibreOffice (Office
-documents), ImageMagick (editing and converting pictures), `git`, `gio` (network
-places), `udisksctl` (drives), `pkexec` (administrator retries), `sqlite3`, TeX
-(formulas in Markdown), `ollama` (search by meaning) and your desktop's thumbnailers.
-
-## Use
-
-```bash
-maia [PATH...]
-```
-
-Start typing to filter the folder you are in. The filter also takes conditions:
-`size>100M`, `modified<7d` (and `created`, `accessed`), `tag:red`, `type:pictures`,
-`ext:jpg,png`, `owner:root`, `*.rs`, `/^IMG_\d+/`, a `"quoted phrase"`. `a | b` (or
-`OR`) is either, `-draft` (or `NOT`) leaves out, and parentheses group. Save As Smart
-Folder keeps the whole filter in the sidebar. Every command is in the palette,
-Ctrl+Shift+P, with its hotkey, and every hotkey can be changed there. Some to start
-with:
-
-| Action | Keys |
-|---|---|
-| Go to a place or path | Ctrl+P, Ctrl+L |
-| A folder you use often, by a few letters | Ctrl+G |
-| New tab, close tab, reopen | Ctrl+T, Ctrl+W, Ctrl+Shift+T |
-| Split right, split below, switch panel | Ctrl+S, Ctrl+Shift+S, Tab |
-| Preview, pictures full window, on a calendar | Space, F3, Shift+F3 |
-| Find in the preview, edit it there | Ctrl+F, Shift+F4 |
-| Terminal under the files | Ctrl+` |
-| Find anywhere in home, in this project | Ctrl+K, Ctrl+O |
-| Every file below this folder | Ctrl+E |
-| Only what git marks as changed | Ctrl+Shift+G |
-| Recent git projects | Ctrl+Alt+P |
-| Rename, several at once | F2 |
-| Copy a path, quoted (right-click for it plain) | Ctrl+Shift+C |
-| Undo, and its history | Ctrl+Z, Ctrl+Alt+Z |
-| Click anything by its letters | Ctrl+J |
-| Options | Ctrl+, |
-
-The first start shows a short tour, and the first start after an update shows what is
-new; both are in the palette too. Opening a folder from another app while Maia runs
-adds a tab to that window.
-
-Options > Startup & system > Check for updates fetches a newer release, checks it
-against its checksum and runs it once before swapping it in; `maia --update` does the
-same. Maia never checks on its own. An install from the .deb or .rpm gets the new
-package through your package manager, after your password; an AppImage replaces itself. Settings live in `~/.config/maia/config.json`.
-
-## When something goes wrong
-
-Maia writes a line to `~/.local/state/maia/crash.log` when it crashes or cannot
-start, and shows a notification if it fails before the window opens. Run it from a
-terminal to see the same messages. Include that log when you report a problem.
-
-## Development
-
-```bash
-cargo test           # unit tests
-tools/sim.sh         # simulated users, in a sandbox (needs bubblewrap)
-tools/window.sh      # a real window driven through a pipe, for checking by eye
-./build-dist.sh      # the small release build (nightly, rust-src and lld)
-```
-
-## License
-
-GPL-3.0-or-later. See [LICENSE](LICENSE). The interface icons are the
+GPL-3.0-or-later, see [LICENSE](LICENSE). The colours are
+[Catppuccin](https://catppuccin.com)'s. The icons are the
 [Solar](https://github.com/saoudi-h/solar-icons) set by 480 Design, under
-[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The bundled fonts and icons keep
-their own licenses, in `assets/`, and so do the Rust crates Maia is built from:
-[assets/THIRD-PARTY-NOTICES.txt](assets/THIRD-PARTY-NOTICES.txt) lists each with its
-license text (`tools/notices.py` writes it).
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Bundled fonts and Rust crates
+keep their own licenses: [assets/THIRD-PARTY-NOTICES.txt](assets/THIRD-PARTY-NOTICES.txt).

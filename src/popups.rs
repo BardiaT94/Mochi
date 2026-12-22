@@ -7014,8 +7014,8 @@ fn about(app: &mut App, ctx: &egui::Context) -> bool {
             ui.label(egui::RichText::new(crate::mochi::NAME).size(24.0).strong());
             ui.label(egui::RichText::new(format!("Version {} · Maia {}", crate::mochi::version(), env!("CARGO_PKG_VERSION"))).color(pal.text_dim));
             ui.add_space(6.0);
-            ui.label("Maia, the fast keyboard-first file manager, redesigned in Catppuccin.");
-            ui.label(egui::RichText::new("Maia by yappologistic · GPL-3.0-or-later").small().color(pal.text_dim));
+            ui.label("A calm file manager with split panels, deep search and a built-in terminal.");
+            ui.label(egui::RichText::new("Based on Maia by yappologistic · GPL-3.0-or-later").small().color(pal.text_dim));
             ui.label(egui::RichText::new("Single binary · Rust + egui").small().color(pal.text_dim));
             ui.add_space(6.0);
         });

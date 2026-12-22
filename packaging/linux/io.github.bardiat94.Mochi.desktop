@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Mochi
+GenericName=File Manager
+Comment=Browse, search and preview your files
+Exec=mochi %U
+Icon=io.github.bardiat94.Mochi
+Terminal=false
+Categories=System;FileTools;FileManager;
+MimeType=inode/directory;
+Keywords=files;folders;explorer;browser;mochi;
+StartupWMClass=io.github.bardiat94.Mochi
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=mochi --window

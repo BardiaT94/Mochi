@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Maia is broken, crashes, looks wrong or is slow.
+description: Something in Mochi is broken, crashes, looks wrong or is slow.
 labels: ["found by: person", "status: needs triage"]
 body:
   - type: markdown
@@ -21,8 +21,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: Maia version
-      description: "`maia --version`, or About Maia in the command palette. And how you installed it."
+      label: Mochi version
+      description: "`mochi --version`, or About Mochi in the command palette. And how you installed it."
       placeholder: 0.6.0, from the AppImage
     validations:
       required: true
@@ -48,7 +48,7 @@ body:
     id: steps
     attributes:
       label: Steps
-      description: What you did, from opening Maia.
+      description: What you did, from opening Mochi.
       placeholder: |
         1. Open a folder with 2,000 photos
         2. Switch to icons

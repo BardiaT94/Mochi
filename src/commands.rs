@@ -391,7 +391,7 @@ commands! {
     Palette, "palette", Misc, "Command Palette", "Search every command and assign hotkeys.", ["Ctrl+Shift+P"];
     Options, "options", Misc, "Options", "Change appearance, behavior and defaults.", ["Ctrl+Comma"];
     WhatsUsingPort, "whats_using_port", Misc, "What's Using a Port…", "List the network ports programs listen on, whose they are, and stop your own.", [];
-    CheckUpdates, "check_updates", Misc, "Check for Updates", "Ask GitHub whether Maia has new commits for Mochi, and update from Options.", [];
+    CheckUpdates, "check_updates", Misc, "Check for Updates", "Ask GitHub whether there is a newer Mochi, and update from Options.", [];
     ChooseTheme, "choose_theme", Misc, "Choose Theme", "See every color theme side by side, with its code colors, and pick one.", [];
     MainMenu, "main_menu", Misc, "Main Menu", "Open the main menu.", ["F10"];
     QuickMenu, "quick_menu", Misc, "Quick Menu", "Your starred commands in a small menu.", [];

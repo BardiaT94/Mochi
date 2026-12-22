@@ -12,7 +12,7 @@
     <DisplayName>Mochi File Manager</DisplayName>
     <PublisherDisplayName>BardiaT94</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
-    <Description>A fast, keyboard-first file manager with a Catppuccin look.</Description>
+    <Description>A calm file manager with split panels, deep search and a built-in terminal.</Description>
   </Properties>
   <Dependencies>
     <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
@@ -22,7 +22,7 @@
   </Resources>
   <Applications>
     <Application Id="Mochi" Executable="mochi.exe" EntryPoint="Windows.FullTrustApplication">
-      <uap:VisualElements DisplayName="Mochi File Manager" Description="A fast, keyboard-first file manager with a Catppuccin look." BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
+      <uap:VisualElements DisplayName="Mochi File Manager" Description="A calm file manager with split panels, deep search and a built-in terminal." BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
     </Application>
   </Applications>
   <Capabilities>
