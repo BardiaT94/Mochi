@@ -150,12 +150,12 @@ pub fn fatal(what: &str, why: &dyn std::fmt::Display) -> ! {
     log(&format!("{what}: {why}"));
     let body = if why.is_empty() { what.to_string() } else { format!("{what}: {why}") };
     // Windows: no usable OpenGL (a VM, Remote Desktop, no GPU driver): start again on
-    // the software renderer shipped beside the app, else say why in a message box.
+    // Mesa, which draws on the processor (win/softgl.rs), else say why in a message box.
     #[cfg(windows)]
     {
         const GL: [&str; 5] = ["No usable OpenGL", "Could not create a GL", "Could not make the GL", "Could not create the painter", "Could not create the window"];
         if GL.iter().any(|g| what.starts_with(g)) {
-            crate::compat::win::relaunch_software_gl();
+            crate::softgl::start();
         }
         crate::compat::win::message_box("Mochi couldn't start", &body);
     }

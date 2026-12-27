@@ -303,7 +303,9 @@ pub fn build(app: &mut App, panel: u64, pos: Pos2, background: bool) -> Popup {
             #[cfg(windows)]
             let found = list.iter();
             #[cfg(unix)]
-            let found = crate::mime::apps().for_mime(&mime).into_iter();
+            let apps = crate::mime::apps();
+            #[cfg(unix)]
+            let found = apps.for_mime(&mime).into_iter();
             let mut kids: Vec<Item> = found
                 .take(12)
                 .map(|a| Item { id: format!("app:{}", a.id), label: a.name.clone(), act: Act::OpenWith(a.id.clone()), children: vec![] })

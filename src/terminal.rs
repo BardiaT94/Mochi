@@ -1289,7 +1289,11 @@ pub fn pane(app: &mut App, ui: &mut Ui, full: Rect, above: f32) {
     let finding = pane.shells.get(pane.cur).and_then(|s| s.find.as_ref()).is_some_and(|f| f.bar.focused || f.bar.focus);
     ctx.memory_mut(|m| {
         if focused && !finding {
-            m.request_focus(id());
+            // Asked for once: every request interrupts the input method, and an on-screen
+            // keyboard with it.
+            if !m.has_focus(id()) {
+                m.request_focus(id());
+            }
             m.set_focus_lock_filter(id(), egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true });
         } else if m.has_focus(id()) {
             m.surrender_focus(id());
@@ -1700,6 +1704,13 @@ pub fn pane(app: &mut App, ui: &mut Ui, full: Rect, above: f32) {
     // ------------------------------------------------ cursor
     let (cx, cy) = s.cursor();
     let vy = cy + s.scroll;
+    // Text is typed here: an on-screen keyboard comes up (with a terminal's keys, when it
+    // has them) and an input method composes at the cursor. A tap on the shell asks again,
+    // which brings back a keyboard put away by hand.
+    if cfg!(target_os = "linux") && focused && !finding {
+        let at = Rect::from_min_size(pos2(x0 + cx as f32 * cw, y0 + vy.min(shown.saturating_sub(1)) as f32 * row_h), vec2(1.0, row_h));
+        ctx.output_mut(|o| o.ime = Some(egui::output::IMEOutput { purpose: egui::IMEPurpose::Terminal, rect, cursor_rect: at, should_interrupt_composition: press.is_some() }));
+    }
     if open && s.cursor_shown && (first..shown).contains(&vy) {
         // It blinks for ten seconds after the last key or output, then rests (no repaints).
         let phase = (now - pane.blink).max(0.0) / 0.53;

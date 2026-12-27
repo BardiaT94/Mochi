@@ -176,6 +176,9 @@ mod assoc;
 #[path = "win/shellfolder.rs"]
 mod shellfolder;
 #[cfg(windows)]
+#[path = "win/softgl.rs"]
+mod softgl;
+#[cfg(windows)]
 #[path = "win/fonts.rs"]
 mod winfonts;
 #[cfg(windows)]

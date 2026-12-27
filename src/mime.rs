@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub struct MimeDb {
     by_ext: HashMap<String, String>,
@@ -34,7 +34,11 @@ pub struct Apps {
 }
 
 static MIME: OnceLock<MimeDb> = OnceLock::new();
-static APPS: OnceLock<Apps> = OnceLock::new();
+/// The applications, with the stamps of the lists they were read from (`apps`).
+static APPS: Mutex<Option<(Vec<Stamp>, Arc<Apps>)>> = Mutex::new(None);
+
+/// A file's last change and size; None when there is no such file.
+type Stamp = Option<(std::time::SystemTime, u64)>;
 
 /// Warm the databases on a worker thread at startup.
 pub fn preload() {
@@ -197,76 +201,97 @@ impl MimeDb {
     }
 }
 
-pub fn apps() -> &'static Apps {
-    APPS.get_or_init(|| {
-        let mut apps: HashMap<String, App> = HashMap::new();
-        // Lowest priority first so user entries override system ones.
-        for d in data_dirs().iter().rev() {
-            scan_apps(&d.join("applications"), "", &mut apps);
-        }
-        #[cfg(target_os = "macos")]
-        mac_apps(&mut apps);
-        let mut defaults: HashMap<String, Vec<String>> = HashMap::new();
-        let mut added: HashMap<String, Vec<String>> = HashMap::new();
-        let mut removed: HashMap<String, Vec<String>> = HashMap::new();
-        // Same precedence as xdg-mime: desktop-specific lists before generic ones,
-        // config dirs before data dirs, user before system.
+/// The files that say which app opens what, the strongest first: the mimeapps.list files
+/// in xdg-mime's order (desktop-specific lists before generic ones, config dirs before
+/// data dirs, user before system), and each data dir's mimeinfo.cache.
+fn app_lists() -> &'static (Vec<PathBuf>, Vec<PathBuf>) {
+    static LISTS: OnceLock<(Vec<PathBuf>, Vec<PathBuf>)> = OnceLock::new();
+    LISTS.get_or_init(|| {
         let desktops: Vec<String> = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().split(':').filter(|s| !s.is_empty()).map(|s| s.to_lowercase()).collect();
         let mut dirs_cfg = vec![dirs::config_dir().unwrap_or_default()];
         dirs_cfg.extend(std::env::var("XDG_CONFIG_DIRS").unwrap_or_else(|_| "/etc/xdg".into()).split(':').map(PathBuf::from));
         let mut lists = vec![];
-        for d in dirs_cfg.iter().cloned().chain(data_dirs().into_iter().map(|d| d.join("applications"))) {
+        for d in dirs_cfg.into_iter().chain(data_dirs().into_iter().map(|d| d.join("applications"))) {
             for de in &desktops {
                 lists.push(d.join(format!("{de}-mimeapps.list")));
             }
             lists.push(d.join("mimeapps.list"));
         }
-        for d in data_dirs() {
-            lists.push(d.join("applications/defaults.list"));
+        lists.extend(data_dirs().into_iter().map(|d| d.join("applications/defaults.list")));
+        (lists, data_dirs().into_iter().map(|d| d.join("applications/mimeinfo.cache")).collect())
+    })
+}
+
+/// The installed applications and what each opens. Read again once one of those files has
+/// changed, so an open window follows a new default app or a newly installed one.
+pub fn apps() -> Arc<Apps> {
+    let (lists, caches) = app_lists();
+    // Taken before reading: a change made meanwhile is seen by the next call.
+    let now: Vec<Stamp> = lists.iter().chain(caches).map(|p| std::fs::metadata(p).ok().and_then(|m| Some((m.modified().ok()?, m.len())))).collect();
+    let mut known = APPS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((then, a)) = &*known {
+        if *then == now {
+            return a.clone();
         }
-        for l in lists {
-            let Ok(s) = std::fs::read_to_string(&l) else { continue };
-            let mut section = String::new();
-            for line in s.lines() {
-                let line = line.trim();
-                if line.starts_with('[') {
-                    section = line.to_string();
-                    continue;
-                }
-                let Some((k, v)) = line.split_once('=') else { continue };
-                let ids: Vec<String> = v.split(';').filter(|s| !s.is_empty()).map(String::from).collect();
-                let target = match section.as_str() {
-                    "[Default Applications]" => &mut defaults,
-                    "[Added Associations]" => &mut added,
-                    "[Removed Associations]" => &mut removed,
-                    _ => continue,
-                };
-                // Earlier files win for defaults; associations accumulate.
-                if section == "[Default Applications]" {
-                    target.entry(k.to_string()).or_insert(ids);
-                } else {
-                    target.entry(k.to_string()).or_default().extend(ids);
-                }
+    }
+    let a = Arc::new(read_apps(lists, caches));
+    *known = Some((now, a.clone()));
+    a
+}
+
+fn read_apps(lists: &[PathBuf], caches: &[PathBuf]) -> Apps {
+    let mut apps: HashMap<String, App> = HashMap::new();
+    // Lowest priority first so user entries override system ones.
+    for d in data_dirs().iter().rev() {
+        scan_apps(&d.join("applications"), "", &mut apps);
+    }
+    #[cfg(target_os = "macos")]
+    mac_apps(&mut apps);
+    let mut defaults: HashMap<String, Vec<String>> = HashMap::new();
+    let mut added: HashMap<String, Vec<String>> = HashMap::new();
+    let mut removed: HashMap<String, Vec<String>> = HashMap::new();
+    for l in lists {
+        let Ok(s) = std::fs::read_to_string(l) else { continue };
+        let mut section = String::new();
+        for line in s.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                section = line.to_string();
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else { continue };
+            let ids: Vec<String> = v.split(';').filter(|s| !s.is_empty()).map(String::from).collect();
+            let target = match section.as_str() {
+                "[Default Applications]" => &mut defaults,
+                "[Added Associations]" => &mut added,
+                "[Removed Associations]" => &mut removed,
+                _ => continue,
+            };
+            // Earlier files win for defaults; associations accumulate.
+            if section == "[Default Applications]" {
+                target.entry(k.to_string()).or_insert(ids);
+            } else {
+                target.entry(k.to_string()).or_default().extend(ids);
             }
         }
-        let mut cache: HashMap<String, Vec<String>> = HashMap::new();
-        for d in data_dirs() {
-            let Ok(s) = std::fs::read_to_string(d.join("applications/mimeinfo.cache")) else { continue };
-            for line in s.lines() {
-                if let Some((k, v)) = line.split_once('=') {
-                    let e = cache.entry(k.to_string()).or_default();
-                    for id in v.split(';').filter(|s| !s.is_empty()) {
-                        if !e.iter().any(|x| x == id) {
-                            e.push(id.to_string());
-                        }
+    }
+    let mut cache: HashMap<String, Vec<String>> = HashMap::new();
+    for c in caches {
+        let Ok(s) = std::fs::read_to_string(c) else { continue };
+        for line in s.lines() {
+            if let Some((k, v)) = line.split_once('=') {
+                let e = cache.entry(k.to_string()).or_default();
+                for id in v.split(';').filter(|s| !s.is_empty()) {
+                    if !e.iter().any(|x| x == id) {
+                        e.push(id.to_string());
                     }
                 }
             }
         }
-        let mut list: Vec<App> = apps.into_values().collect();
-        list.sort_by_key(|a| a.name.to_lowercase());
-        Apps { apps: list, defaults, added, removed, cache }
-    })
+    }
+    let mut list: Vec<App> = apps.into_values().collect();
+    list.sort_by_key(|a| a.name.to_lowercase());
+    Apps { apps: list, defaults, added, removed, cache }
 }
 
 /// macOS: every app in the Applications folders, opened through `open -a`. Their file
@@ -351,11 +376,10 @@ impl Apps {
 
     /// Apps for a mime type in xdg-mime order: explicit defaults, added associations,
     /// mimeinfo.cache order (user first), then any other app declaring the type.
-    pub fn for_mime(&self, mime: &str) -> Vec<&App> {
-        let me: &'static Apps = apps();
-        let removed: Vec<&String> = me.removed.get(mime).map(|v| v.iter().collect()).unwrap_or_default();
+    pub fn for_mime<'a>(&'a self, mime: &str) -> Vec<&'a App> {
+        let removed: Vec<&String> = self.removed.get(mime).map(|v| v.iter().collect()).unwrap_or_default();
         let mut out: Vec<&App> = vec![];
-        let push = |a: &'static App, out: &mut Vec<&App>| {
+        let push = |a: &'a App, out: &mut Vec<&'a App>| {
             if !out.iter().any(|o| o.id == a.id) && !removed.contains(&&a.id) {
                 out.push(a);
             }
@@ -363,26 +387,26 @@ impl Apps {
         let parent = mime.split('/').next().unwrap_or("");
         let keys = [mime.to_string(), format!("{parent}/*")];
         for key in &keys {
-            for id in me.defaults.get(key).into_iter().flatten() {
-                if let Some(a) = me.by_id(id) {
+            for id in self.defaults.get(key).into_iter().flatten() {
+                if let Some(a) = self.by_id(id) {
                     push(a, &mut out);
                 }
             }
         }
-        for id in me.added.get(mime).into_iter().flatten().chain(me.cache.get(mime).into_iter().flatten()) {
-            if let Some(a) = me.by_id(id) {
+        for id in self.added.get(mime).into_iter().flatten().chain(self.cache.get(mime).into_iter().flatten()) {
+            if let Some(a) = self.by_id(id) {
                 push(a, &mut out);
             }
         }
-        for a in &me.apps {
+        for a in &self.apps {
             if a.mimes.iter().any(|m| m == mime) {
                 push(a, &mut out);
             }
         }
         // Text editors can open any text/* type.
         if parent == "text" || mime == "application/x-shellscript" || mime == "application/json" {
-            for id in me.defaults.get("text/plain").into_iter().flatten().chain(me.cache.get("text/plain").into_iter().flatten()) {
-                if let Some(a) = me.by_id(id) {
+            for id in self.defaults.get("text/plain").into_iter().flatten().chain(self.cache.get("text/plain").into_iter().flatten()) {
+                if let Some(a) = self.by_id(id) {
                     push(a, &mut out);
                 }
             }

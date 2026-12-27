@@ -764,32 +764,20 @@ pub mod win {
         if r as isize > 32 { Ok(()) } else { Err(std::io::Error::last_os_error().to_string()) }
     }
 
-    /// Mesa's software OpenGL ships in `software-gl\` beside the app, with its own copy
-    /// of the app: Windows loads opengl32.dll from the program's folder first, and once
-    /// a process has loaded the system's it cannot switch. Starts that copy with the same
-    /// arguments and exits; returns when there is none, or this already is it.
-    pub fn relaunch_software_gl() {
-        const ENV: &str = "MOCHI_SOFTWARE_GL";
-        if std::env::var_os(ENV).is_some() {
-            return;
-        }
-        let Some(exe) = std::env::current_exe().ok() else { return };
-        let Some(alt) = exe.parent().map(|d| d.join("software-gl").join(exe.file_name().unwrap_or_default())) else { return };
-        if !alt.is_file() {
-            return;
-        }
-        let started = std::process::Command::new(&alt).args(std::env::args_os().skip(1)).env(ENV, "1").env("GALLIUM_DRIVER", "llvmpipe").spawn();
-        if started.is_ok() {
-            std::process::exit(0);
-        }
-    }
-
     /// A blocking error box, for failures before there is a window to show them in.
     pub fn message_box(title: &str, body: &str) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
         let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
         let (t, b) = (w(title), w(body));
         unsafe { MessageBoxW(std::ptr::null_mut(), b.as_ptr(), t.as_ptr(), MB_OK | MB_ICONERROR) };
+    }
+
+    /// A Yes or No question, blocking, before there is a window to ask it in.
+    pub fn ask(title: &str, body: &str) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONQUESTION, MB_SETFOREGROUND, MB_YESNO, MessageBoxW};
+        let w = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<u16>>();
+        let (t, b) = (w(title), w(body));
+        unsafe { MessageBoxW(std::ptr::null_mut(), b.as_ptr(), t.as_ptr(), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND) == IDYES }
     }
 
     /// The font file for a family name, from the fonts Windows lists in the registry (the

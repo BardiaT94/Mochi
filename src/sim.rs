@@ -543,6 +543,8 @@ pub struct Sim {
     shots: Option<Box<Shots>>,
     /// Text the app put on the clipboard, oldest first.
     pub copied: Vec<String>,
+    /// What the last frame told the on-screen keyboard and the input method.
+    pub ime: Option<egui::output::IMEOutput>,
     /// When the last frame asked to be drawn again (MAX: not until something happens).
     pub repaint: std::time::Duration,
 }
@@ -661,7 +663,7 @@ impl Sim {
         let ctx = egui::Context::default();
         let app = App::new(&ctx, vec![path.to_path_buf()]);
         let shots = std::env::var_os("MAIA_SIM_SHOTS").map(|d| Box::new(Shots { dir: PathBuf::from(d), textures: Default::default(), prims: vec![] }));
-        let mut s = Sim { ctx, app, size, ppp: 1.6, time: 0.0, pointer: pos2(-10.0, -10.0), mods: egui::Modifiers::NONE, frame_ms: vec![], log: VecDeque::new(), check_overlap: false, check_popup_overlap: false, slow: vec![], popup_checks: Default::default(), texts: vec![], text_colors: vec![], shots, repaint: std::time::Duration::MAX, copied: vec![] };
+        let mut s = Sim { ctx, app, size, ppp: 1.6, time: 0.0, pointer: pos2(-10.0, -10.0), mods: egui::Modifiers::NONE, frame_ms: vec![], log: VecDeque::new(), check_overlap: false, check_popup_overlap: false, slow: vec![], popup_checks: Default::default(), texts: vec![], text_colors: vec![], shots, repaint: std::time::Duration::MAX, copied: vec![], ime: None };
         // Mochi: the journeys were written for Maia's start, with the preview closed (and
         // as wide as Maia's, 42 %), no recent searches, searches not grouped by folder and
         // typing filtering; Mochi's own journey
@@ -737,6 +739,7 @@ impl Sim {
                 self.copied.push(t.clone());
             }
         }
+        self.ime = out.platform_output.ime;
         self.repaint = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay);
         let ms = t0.elapsed().as_secs_f32() * 1000.0;
         // As the runner does when nothing is due: after the frame, outside its time.
@@ -9969,6 +9972,17 @@ mod journeys {
         let pid = s.app.terminal.pty().and_then(|p| p.pid()).unwrap();
         let cwd = || std::fs::read_link(format!("/proc/{pid}/cwd")).ok();
         assert_eq!(cwd(), Some(home.clone()), "started in the folder shown");
+        // An on-screen keyboard is asked for, at the cursor; what it types arrives.
+        let ime = s.ime.unwrap_or_else(|| s.fail("no keyboard asked for"));
+        assert_eq!(ime.purpose, egui::IMEPurpose::Terminal);
+        assert!(ime.rect.contains(ime.cursor_rect.center()), "{ime:?}");
+        assert!((0..5).all(|_| {
+            s.frame(vec![]);
+            s.ime.is_some_and(|i| !i.should_interrupt_composition)
+        }), "asked for once, not in every frame");
+        s.frame(vec![Event::Ime(egui::ImeEvent::Commit("echo osk-ok".into()))]);
+        s.act("key enter");
+        wait_until(&mut s, "text from the on-screen keyboard", 10, |s| idle(s) && s.app.terminal.text().lines().any(|l| l.trim() == "osk-ok"));
         // Ctrl+A is the shell's (start of the line) here, not Select All.
         s.act("text echo maia-ok");
         s.act("key ctrl+a");
@@ -10038,8 +10052,10 @@ mod journeys {
         let list = s.app.panels[&s.app.active].list_rect;
         s.act(&format!("click {:.0} {:.0}", list.center().x, list.center().y));
         assert!(!s.app.terminal.focused);
+        assert!(s.ime.is_none(), "the on-screen keyboard goes");
         s.act("key ctrl+Backtick");
         assert!(s.app.terminal.focused && s.app.terminal.pty().is_some());
+        assert!(s.ime.is_some(), "and comes back");
         s.act("key ctrl+Backtick");
         assert!(s.app.terminal.pty().is_none(), "closed");
         wait_until(&mut s, "the shell reaped", 10, |_| !Path::new(&format!("/proc/{pid}")).exists());
@@ -10061,6 +10077,37 @@ mod journeys {
         s.app.cfg.theme = crate::theme::ThemeName::default();
         look(&mut s, "after the terminal");
         report("terminal", &s);
+    }
+
+    /// A default app changed while Mochi runs is the one used from then on.
+    #[test]
+    fn default_apps_follow_mimeapps() {
+        if !sandboxed() {
+            return;
+        }
+        let apps = dirs::data_dir().unwrap().join("applications");
+        std::fs::create_dir_all(&apps).unwrap();
+        for n in ["one", "two"] {
+            std::fs::write(apps.join(format!("{n}.desktop")), format!("[Desktop Entry]\nType=Application\nName={n}\nExec={n} %f\n")).unwrap();
+        }
+        let list = dirs::config_dir().unwrap().join("mimeapps.list");
+        std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+        let before = std::fs::read(&list).ok();
+        let default = || crate::mime::apps().default_for("application/x-mochi-test").map(|a| a.name.clone());
+        // Neither the size nor, on a coarse clock, much of the time differs between the two.
+        for n in ["one", "two", "one"] {
+            std::fs::write(&list, format!("[Default Applications]\napplication/x-mochi-test={n}.desktop;\n")).unwrap();
+            assert_eq!(default().as_deref(), Some(n));
+            assert!(std::sync::Arc::ptr_eq(&crate::mime::apps(), &crate::mime::apps()), "read once while nothing changes");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        match before {
+            Some(b) => std::fs::write(&list, b).unwrap(),
+            None => std::fs::remove_file(&list).unwrap(),
+        }
+        for n in ["one", "two"] {
+            std::fs::remove_file(apps.join(format!("{n}.desktop"))).unwrap();
+        }
     }
 
     /// Where the terminal drew `row` (the whole row's text), at its column `col`.

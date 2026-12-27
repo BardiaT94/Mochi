@@ -21,15 +21,13 @@ MochiSetup.exe                 the installer (only when makensis was found)
 dist-win/
   mochi.exe                    the app, with its icon and version (build.rs, windres)
   FONTS-LICENSE.txt            the OFL notice for the built-in fonts
-  software-gl/mochi.exe        the same app
-  software-gl/opengl32.dll     Mesa's software OpenGL (llvmpipe)
-  software-gl/libgallium_wgl.dll
-  software-gl/MESA-LICENSE.txt
+mochi-software-gl.zip          Mesa's software OpenGL (llvmpipe), a download of its own
 ```
 
 `MESA_7Z` is `mesa3d-<version>-release-mingw.7z` from
 [mesa-dist-win](https://github.com/pal1000/mesa-dist-win/releases). The MSVC package has no
-OpenGL driver. Without `MESA_7Z` the `software-gl` folder is left out.
+OpenGL driver. `tools/mesa-zip.sh` makes the zip from it, and its SHA-256 is built into the app
+(`MOCHI_MESA_SHA256`). Without `MESA_7Z` the app never offers the download.
 
 ### Installer
 
@@ -57,7 +55,7 @@ mingw and Ubuntu's NSIS, downloads Mesa, signs `mochi.exe` and then `MochiSetup.
 SignPath (only once the repository variable `SIGNPATH_ORGANIZATION_ID` and secret
 `SIGNPATH_API_TOKEN` exist; SignPath project `MochiWin`, policy `release-signing`, artifact
 configurations `exe` and `installer`), and adds `MochiSetup.exe`, its `.sha256` and
-`mochi-windows.zip` to that release. The script waits for that run, then sends the version to
+`mochi-windows.zip` and `mochi-software-gl.zip` to that release. The script waits for that run, then sends the version to
 winget (`tools/winget.sh`: a pull request on microsoft/winget-pkgs from BardiaT94's fork).
 Started by hand (Actions, "Run workflow"), the workflow only builds and keeps the files as
 artifacts. `tools/win-build.sh` still builds locally (`MESA_7Z`, `NSIS_DIR` in
@@ -90,13 +88,26 @@ installs without SmartScreen's warning; `MochiSetup.exe` on GitHub stays unsigne
 ### Software OpenGL fallback
 
 Mochi needs OpenGL 3. A PC without a GPU driver (a VM, Remote Desktop) only has OpenGL 1.1.
-When OpenGL fails, `mochi.exe` starts `software-gl\mochi.exe` with the same arguments and
-exits. That copy loads Mesa's `opengl32.dll` from its own folder and draws on the CPU. A
-copy of the exe is needed because Windows loads `opengl32.dll` from the program's folder
-first, and a running process can't switch to a different one. If the fallback also fails,
-a message box says why.
+Mesa draws on the CPU instead, but it is 78 MB that few PCs need, so it is a separate download
+(`src/win/softgl.rs`). When OpenGL fails, Mochi:
 
-The folder adds about 86 MB (78 MB of it is Mesa's driver).
+1. uses Mesa if it is there already: in `software-gl\` beside `mochi.exe`, or in
+   `%LOCALAPPDATA%\maia\software-gl`, where a download is kept;
+2. else takes `mochi-software-gl.zip` from beside `mochi.exe` or the Downloads folder, for a PC
+   without a connection;
+3. else asks, and downloads that zip from its own version's release with `curl`, in a console
+   window that shows the progress. If that fails, it offers the download in the browser.
+
+A zip is used only when its SHA-256 is the one built into the app. Mochi then copies itself
+beside Mesa, starts that copy with the same arguments and exits. The copy is needed because
+Windows loads `opengl32.dll` from the program's folder first, and a running process can't switch
+to a different one; it is renewed after an update. If it also fails, a message box says why.
+
+The Store's package still carries `software-gl\`: its files are all signed by the Store, and a
+copy of `mochi.exe` outside the package would no longer be the Store's app.
+
+To try the download before there is a release, build with `MOCHI_MESA_URL` set to another https
+address of a zip with the two DLLs, and `MOCHI_MESA_SHA256` to its checksum.
 
 ### Testing under Wine
 

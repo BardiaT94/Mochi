@@ -52,6 +52,7 @@
 !/tools/linux-packages.sh
 !/tools/labels.sh
 !/tools/win-build.sh
+!/tools/mesa-zip.sh
 !/tools/winget.sh
 !/tools/MESA-LICENSE.txt
 !/tools/mac-app.sh

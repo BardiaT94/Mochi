@@ -264,7 +264,7 @@ fn runs(_: &Path, _: &str) -> bool {
 
 /// SHA-256 of a file, by certutil (every Windows has it).
 #[cfg(windows)]
-fn sha256(path: &Path) -> Option<String> {
+pub(crate) fn sha256(path: &Path) -> Option<String> {
     let mut c = crate::media::tool("certutil");
     c.arg("-hashfile").arg(path).arg("SHA256");
     let out = String::from_utf8_lossy(&crate::media::output(c, Duration::from_secs(60))?).into_owned();

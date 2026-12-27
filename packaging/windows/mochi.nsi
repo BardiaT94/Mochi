@@ -68,6 +68,14 @@ Section "Mochi" SecMain
   FileClose $0
   free:
 
+  ; Up to 1.0.19 Mesa's software OpenGL was installed too; now Mochi downloads it on the
+  ; few PCs that need it (src/win/softgl.rs).
+  Delete "$INSTDIR\software-gl\mochi.exe"
+  Delete "$INSTDIR\software-gl\opengl32.dll"
+  Delete "$INSTDIR\software-gl\libgallium_wgl.dll"
+  Delete "$INSTDIR\software-gl\MESA-LICENSE.txt"
+  RMDir "$INSTDIR\software-gl"
+
   SetOutPath "$INSTDIR"
   File /r "${SRC}\*.*"
   WriteUninstaller "$INSTDIR\uninstall.exe"
@@ -117,6 +125,8 @@ Section "Uninstall"
   Delete "$INSTDIR\software-gl\libgallium_wgl.dll"
   Delete "$INSTDIR\software-gl\MESA-LICENSE.txt"
   RMDir "$INSTDIR\software-gl"
+  ; Mesa, if this PC needed it: Mochi's own folder, with nothing else in it.
+  RMDir /r "$LOCALAPPDATA\maia\software-gl"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${UNINST}"

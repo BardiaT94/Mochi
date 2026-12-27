@@ -46,6 +46,14 @@ jobs:
           fi
           echo "VERSION=$v" >> "$GITHUB_ENV"
 
+      # Mesa's software OpenGL, a download of its own: the program fetches it on a PC without
+      # OpenGL and accepts only the file with this checksum (src/win/softgl.rs).
+      - name: Mesa
+        run: |
+          mkdir -p out
+          sum=$(sh tools/mesa-zip.sh mesa.7z out/mochi-software-gl.zip)
+          echo "MOCHI_MESA_SHA256=$sum" >> "$GITHUB_ENV"
+
       # The program, built once; the installer is made after it is signed.
       - name: Build
         run: |
@@ -75,18 +83,15 @@ jobs:
         run: |
           exe=unsigned/mochi.exe
           if [ -f signed/mochi.exe ]; then exe=signed/mochi.exe; fi
-          rm -rf dist-win && mkdir -p dist-win/software-gl
+          rm -rf dist-win && mkdir -p dist-win
           cp "$exe" dist-win/mochi.exe
-          cp "$exe" dist-win/software-gl/mochi.exe
           cp assets/fonts/OFL.txt dist-win/FONTS-LICENSE.txt
-          7z x -otmp-mesa mesa.7z x64/opengl32.dll x64/libgallium_wgl.dll > /dev/null
-          cp tmp-mesa/x64/opengl32.dll tmp-mesa/x64/libgallium_wgl.dll dist-win/software-gl/
-          cp tools/MESA-LICENSE.txt dist-win/software-gl/
           makensis -V2 -DVERSION="$VERSION" packaging/windows/mochi.nsi
           mkdir -p out
           mv MochiSetup.exe out/
       # The Microsoft Store's build: the same program with the `store` feature, laid out as
-      # an MSIX package's folder; the msix job packs it on Windows.
+      # an MSIX package's folder; the msix job packs it on Windows. Mesa stays inside: a
+      # Store app's files all come from the Store.
       - name: Store build
         run: |
           cargo build --locked --release --target x86_64-pc-windows-gnu --features store --target-dir target-store
@@ -94,7 +99,7 @@ jobs:
           rm -rf msix && mkdir -p msix/software-gl msix/Assets
           cp "$exe" msix/mochi.exe
           cp "$exe" msix/software-gl/mochi.exe
-          cp dist-win/software-gl/opengl32.dll dist-win/software-gl/libgallium_wgl.dll dist-win/software-gl/MESA-LICENSE.txt msix/software-gl/
+          unzip -q out/mochi-software-gl.zip -d msix/software-gl
           cp assets/fonts/OFL.txt msix/FONTS-LICENSE.txt
           cp LICENSE msix/LICENSE.txt
           sed "s/@VERSION@/$VERSION/" packaging/windows/msix/AppxManifest.xml > msix/AppxManifest.xml
@@ -151,7 +156,7 @@ jobs:
             sleep 20
           done
           gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Mochi $VERSION" --notes "$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME")"
-          gh release upload "$GITHUB_REF_NAME" --clobber out/MochiSetup.exe out/MochiSetup.exe.sha256 out/mochi-windows.zip
+          gh release upload "$GITHUB_REF_NAME" --clobber out/MochiSetup.exe out/MochiSetup.exe.sha256 out/mochi-windows.zip out/mochi-software-gl.zip
 
   macos:
     # Intel: GitHub's Apple silicon Macs are often too busy to take a job at all. The

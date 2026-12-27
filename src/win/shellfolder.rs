@@ -71,15 +71,6 @@ fn shell_key(kind: &str) -> String {
     format!(r"Software\Classes\{kind}\shell")
 }
 
-/// The main mochi.exe, also when this is the copy in `software-gl\`.
-fn exe() -> PathBuf {
-    let e = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("mochi.exe"));
-    match e.parent() {
-        Some(d) if d.file_name().is_some_and(|n| n.eq_ignore_ascii_case("software-gl")) => d.parent().map(|p| p.join(e.file_name().unwrap_or_default())).unwrap_or(e),
-        _ => e,
-    }
-}
-
 /// Windows rereads file associations.
 fn tell_shell() {
     use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
@@ -97,7 +88,7 @@ pub fn is_default() -> bool {
 }
 
 pub fn set_default() -> Result<String, String> {
-    let exe = exe();
+    let exe = crate::softgl::main_exe();
     let e = exe.to_string_lossy();
     for kind in KINDS {
         let shell = shell_key(kind);
