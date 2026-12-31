@@ -55,6 +55,23 @@ fn here(p: &Path) -> bool {
     std::fs::symlink_metadata(p).is_ok()
 }
 
+/// Mochi: those of `paths` no one wrote to since the change that made them (`at`); files
+/// that were go to `kept`. A copy has its original's date and a new file the moment it was
+/// made, so a date after the change is somebody's work. Folders go with what is in them,
+/// as before. Two seconds of room: the change's time is kept in whole seconds, and FAT has
+/// even ones only. A date still to come says nothing about when a file was written.
+pub fn untouched(paths: &[PathBuf], at: Option<std::time::SystemTime>, kept: &mut Vec<PathBuf>) -> Vec<PathBuf> {
+    let room = std::time::Duration::from_secs(2);
+    let now = std::time::SystemTime::now() + room;
+    let worked_on = |p: &Path| {
+        let m = std::fs::symlink_metadata(p).ok().filter(|m| m.is_file()).and_then(|m| m.modified().ok());
+        matches!((m, at), (Some(m), Some(at)) if m > at + room && m <= now)
+    };
+    let (k, v): (Vec<PathBuf>, Vec<PathBuf>) = paths.iter().cloned().partition(|p| worked_on(p));
+    kept.extend(k);
+    v
+}
+
 /// Each to the trash; those that went.
 pub fn trash_each<'a>(paths: impl Iterator<Item = &'a PathBuf>, errs: &mut usize) -> Vec<PathBuf> {
     paths

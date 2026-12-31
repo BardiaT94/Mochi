@@ -294,12 +294,12 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let m = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!m));
     }
-    // macOS: its window buttons sit at the header's left.
-    let hdr_in = Rect::from_min_max(pos2(hdr.left() + crate::ui::MAC_LIGHTS, hdr.top()), hdr.max);
+    // macOS: its window buttons sit at the header's left, and the menu's button is at the
+    // window's other end (`ui::system_buttons`).
+    let hdr_in = Rect::from_min_max(pos2(hdr.left() + crate::ui::lights_room(ui.ctx()), hdr.top()), hdr.max);
     let mut hui = ui.new_child(egui::UiBuilder::new().max_rect(hdr_in.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    let r = crate::ui::glyph_button(&mut hui, Glyph::Menu, "", true, &pal);
-    if crate::ui::cmd_tip(r, None, crate::commands::Cmd::MainMenu, &app.keymap, &pal).clicked() {
-        app.popup = if matches!(app.popup, Popup::MainMenu) { Popup::None } else { Popup::MainMenu };
+    if !crate::ui::system_buttons() {
+        app.menu_button(&mut hui);
     }
     hui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         let r = crate::ui::glyph_button(ui, Glyph::CollapseLeft, "", true, &pal);
@@ -390,12 +390,14 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             Popup::Ctx(st) => st.sidebar.clone(),
             _ => None,
         };
+        let lit = std::cell::Cell::new(false);
         let item = |ui: &mut Ui, label: &str, glyph: Option<Glyph>, path: &Path, dim: bool, link: bool| -> egui::Response {
             let (r, resp) = ui.allocate_exact_size(vec2(width, row_h), Sense::click_and_drag());
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
             // The place you are in wears a quiet pill, a step off the sidebar, so it is found
             // at a glance without competing with the list's selection.
-            let here = path == current.as_path();
+            // Once: a folder that is a bookmark and a place is lit where it comes first.
+            let here = path == current.as_path() && !lit.replace(true);
             // Mochi: pill items; the folder the active panel shows wears the accent.
             let r2 = r.shrink2(vec2(10.0, 1.0));
             if here {
@@ -522,7 +524,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     }
                 }
                 if let Some((to, y)) = drop_line {
-                    ui.painter().line_segment([pos2(12.0, y), pos2(width - 8.0, y)], Stroke::new(2.0, pal.accent));
+                    ui.painter().line_segment([pos2(ui.max_rect().left() + 12.0, y), pos2(ui.max_rect().left() + width - 8.0, y)], Stroke::new(2.0, pal.accent));
                     if released {
                         if let Some(Drag::Bookmark { idx }) = app.drag {
                             let to = if to > idx { to - 1 } else { to };
@@ -646,24 +648,25 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 let line2 = ((app.cfg.font_size - 2.5) * 0.9).round().max(8.0);
                 let (r, resp) = ui.allocate_exact_size(vec2(width, if two { row_h + line2 } else { row_h }), Sense::click_and_drag());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-                let sel = *p == current;
-                let r2 = r.shrink2(vec2(6.0, 1.0));
+                let sel = *p == current && !lit.replace(true);
+                // Mochi: the same pill, icon column and tile as the places have.
+                let r2 = r.shrink2(vec2(10.0, 1.0));
                 // Hover covers the eject button too (it sits on top of the row).
                 let row_hover = ui.rect_contains_pointer(r) && app.drag.is_none();
                 let ctx_on = ctx_target.as_deref() == Some(p.as_path());
-                let face = if sel || ctx_on { crate::kit::lift(&pal) } else if row_hover { crate::kit::touch(&pal) } else { pal.sidebar };
-                if sel {
-                    crate::kit::picked(ui.painter(), r2, 6, true, false, &pal);
-                } else if face != pal.sidebar {
-                    ui.painter().rect_filled(r2, CornerRadius::same(6), face);
+                let face = if sel { pal.selected } else if ctx_on { crate::kit::lift(&pal) } else if row_hover { crate::kit::touch(&pal) } else { pal.sidebar };
+                if face != pal.sidebar {
+                    ui.painter().rect_filled(r2, CornerRadius::same(if app.cfg.round_corners { 12 } else { 0 }), face);
                 }
                 // On two lines, the name moves up so they don't touch.
-                let ic = Rect::from_center_size(pos2(r.left() + 36.0, if two { r.top() + row_h / 2.0 - 1.0 } else { r.center().y }), Vec2::splat(15.0));
+                let ic = Rect::from_center_size(pos2(r.left() + 32.0, if two { r.top() + row_h / 2.0 - 1.0 } else { r.center().y }), Vec2::splat(15.0));
                 let crypt = drive.map_or(&crate::drives::Crypt::Plain, |d| &d.crypt);
                 let icol = if sel { crate::kit::on_lift(&pal) } else if mounted { pal.text_dim } else { pal.text_dim.gamma_multiply(0.6) };
                 // Mochi: a cloud drive in its cloud tile.
                 if crate::mochi::cloud_name(p).is_some() {
                     crate::mochi::place_icon(ui.painter(), ic, Glyph::Cloud, theme_name, &pal, icol);
+                } else if mounted && *crypt == crate::drives::Crypt::Plain && !drive.is_some_and(|d| d.removable) {
+                    crate::mochi::place_icon(ui.painter(), ic, Glyph::Drive, theme_name, &pal, icol);
                 } else {
                     crate::ui::paint_drive(ui.painter(), ic, drive.is_some_and(|d| d.removable), crypt, icol, face);
                 }

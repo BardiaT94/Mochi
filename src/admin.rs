@@ -3,7 +3,7 @@
 //! never runs as root; only the single coreutils command that was refused does.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use crate::drives::Tools;
@@ -75,9 +75,14 @@ impl Task {
     }
 }
 
-/// `/usr/bin/cp` and the like: the first match on PATH.
+/// Where the system keeps its programs, NixOS and Guix's setuid copies among them.
+const SYSTEM_DIRS: [&str; 8] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin", "/run/wrappers/bin", "/run/current-system/sw/bin", "/run/setuid-programs", "/run/current-system/profile/bin"];
+
+/// `/usr/bin/cp` and the like, from the system's own folders only. Mochi: never from PATH,
+/// where a look-alike in a folder of the user's would run as root on their password. One
+/// that isn't there keeps its place in /usr/bin, so running it fails and says so.
 pub fn program(name: &str) -> PathBuf {
-    std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|f| f.is_file())).unwrap_or_else(|| PathBuf::from(name))
+    SYSTEM_DIRS.iter().map(|d| Path::new(d).join(name)).find(|f| f.is_file()).unwrap_or_else(|| Path::new(SYSTEM_DIRS[0]).join(name))
 }
 
 /// A refusal that administrator rights would get past (not a read-only disk).
@@ -98,7 +103,7 @@ pub fn run(t: &Tools, task: &Task) -> Result<(), String> {
 /// One command as root through pkexec, its program by absolute path. Waits for the
 /// password dialog; the error is the command's last line, or that access was refused.
 pub fn run_argv(t: &Tools, argv: &[OsString]) -> Result<(), String> {
-    let mut c = t.cmd("pkexec");
+    let mut c = std::process::Command::new(t.program("pkexec"));
     c.args(argv).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     let out = c.output().map_err(|e| format!("pkexec: {e}"))?;
     match out.status.code() {

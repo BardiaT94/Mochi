@@ -61,7 +61,6 @@ const SPLIT: &[u8] = include_bytes!("../assets/tour/split.webp");
 const PREVIEW: &[u8] = include_bytes!("../assets/tour/preview.webp");
 const GIT: &[u8] = include_bytes!("../assets/tour/git.webp");
 const GITHUB: &[u8] = include_bytes!("../assets/tour/github.webp");
-const THEMES_FILM: &[u8] = include_bytes!("../assets/tour/themes.webp");
 const SCRIPTS: &[u8] = include_bytes!("../assets/tour/scripts.webp");
 const COPYPATH: &[u8] = include_bytes!("../assets/tour/copypath.webp");
 
@@ -136,8 +135,8 @@ pub const WELCOME: &[Page] = &[
 
 pub const NEWS: &[Page] = &[
     Page {
-        title: "Mochi 0.7.0",
-        text: "A calmer look throughout, twenty more themes, your GitHub profile beside your files, and names in every script. The next pages show them at work.",
+        title: "What's new",
+        text: "A calmer look throughout, your GitHub profile beside your files, and names in every script. The next pages show them at work.",
         body: Body::Hero,
         keys: &[],
     },
@@ -146,12 +145,6 @@ pub const NEWS: &[Page] = &[
         text: "GitHub Profile shows the account gh is signed in to: followers, achievements, the year's contributions and what you did lately. The arrows open a commit's files, Enter its history in your clone, O the commit on GitHub.",
         body: Body::Film(GITHUB),
         keys: &[Cmd::GitHubProfile],
-    },
-    Page {
-        title: "Twenty more themes",
-        text: "Choose Theme has twenty more, dark and light, from Tokyo Night Moon to Pencil Light. Type a few letters of a name, or of what it looks like, and Enter wears it.",
-        body: Body::Film(THEMES_FILM),
-        keys: &[Cmd::ChooseTheme],
     },
     Page {
         title: "Names in every script",
@@ -165,7 +158,7 @@ pub const NEWS: &[Page] = &[
         body: Body::Film(COPYPATH),
         keys: &[Cmd::CopyPath],
     },
-    Page { title: "Also new", text: "The rest of 0.7.0, by who will use it most.", body: Body::List, keys: &[] },
+    Page { title: "Also new", text: "The rest, by who will use it most.", body: Body::List, keys: &[] },
 ];
 
 /// Everything else 0.7.0 added: (group, [(icon, name, one line)]).
@@ -415,7 +408,7 @@ pub(crate) fn play(bytes: &'static [u8], still: bool, tx: SyncSender<Frame>, wai
 // ------------------------------------------------------------------ drawing
 
 /// The themes offered on arrival: dark and light ones people know.
-const THEMES: [ThemeName; 6] = [ThemeName::Midnight, ThemeName::Graphite, ThemeName::TokyoNight, ThemeName::Mocha, ThemeName::Paper, ThemeName::Latte];
+const THEMES: [ThemeName; 6] = [ThemeName::Mocha, ThemeName::Nord, ThemeName::Gruvbox, ThemeName::Cobalt2, ThemeName::Paper, ThemeName::Latte];
 
 /// Closing: the first time by itself, a word on where to find it again.
 fn closed(app: &mut App, st: &State) -> bool {
@@ -720,7 +713,7 @@ pub fn draw(app: &mut App, ctx: &egui::Context, st: &mut State) -> bool {
                     egui::Image::new((t.id(), ir.size())).paint_at(&vui, ir);
                 }
                 // What's New says which version under the icon, where there is room.
-                let g = vui.painter().layout_no_wrap(NEWS_VERSION.to_string(), FontId::proportional(fs), pal.text);
+                let g = vui.painter().layout_no_wrap(crate::update::current().to_string(), FontId::proportional(fs), pal.text);
                 let size = g.size() + vec2(24.0, 10.0);
                 let chip = Rect::from_min_size(pos2((tile.center().x - size.x / 2.0).round(), (tile.bottom() + 22.0).round()), size);
                 if st.kind == Kind::News && chip.bottom() < visual.bottom() - 10.0 {

@@ -28,6 +28,7 @@ const TOOLS: &[(&str, [Option<&str>; 4])] = &[
     ("gdbus", [Some("glib2"), Some("libglib2.0-bin"), Some("glib2"), Some("glib2-tools")]),
     ("heif-dec", [Some("libheif"), Some("libheif-examples"), Some("libheif-tools"), None]),
     ("ImageMagick", [Some("imagemagick"), Some("imagemagick"), Some("ImageMagick"), Some("ImageMagick")]),
+    ("LibreOffice", [Some("libreoffice-fresh"), Some("libreoffice"), Some("libreoffice"), Some("libreoffice")]),
     ("md5sum", [Some("coreutils"), Some("coreutils"), Some("coreutils"), Some("coreutils")]),
     ("pdfinfo", [Some("poppler"), Some("poppler-utils"), Some("poppler-utils"), Some("poppler-tools")]),
     ("pdftoppm", [Some("poppler"), Some("poppler-utils"), Some("poppler-utils"), Some("poppler-tools")]),

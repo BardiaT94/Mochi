@@ -55,17 +55,12 @@ fn clock(t: SystemTime, pattern: &str) -> String {
     }
 }
 
-/// The band over what a press of the button takes back or does again: `kit::lift`, with
-/// the accent's bar down its left edge.
+/// The band over what a press of the button takes back or does again, in the accent's tint.
 fn band_shape(r: Rect, pal: &crate::theme::Palette) -> Shape {
     if r.height() < 1.0 {
         return Shape::Noop;
     }
-    let mut v = vec![Shape::rect_filled(r, CornerRadius::same(6), crate::kit::lift(pal))];
-    if !pal.strong {
-        v.push(Shape::rect_filled(Rect::from_min_max(pos2(r.left() + 2.0, r.top() + 8.0), pos2(r.left() + 5.0, (r.bottom() - 8.0).max(r.top() + 9.0))), CornerRadius::same(2), pal.accent));
-    }
-    Shape::Vec(v)
+    Shape::rect_filled(r, CornerRadius::same(6), if pal.strong { crate::kit::lift(pal) } else { crate::kit::tint(pal, false) })
 }
 
 pub fn popup(app: &mut App, ctx: &egui::Context, st: &mut State) -> bool {
@@ -131,7 +126,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context, st: &mut State) -> bool {
                         ui.painter().hline(r.x_range().shrink(6.0), r.top(), egui::Stroke::new(1.0, pal.border));
                     }
                     let loud = going && pal.strong;
-                    let (tc, dc) = if loud { (pal.on_sel(), pal.on_sel_dim()) } else if undone && !going { (pal.text_dim, pal.text_dim) } else { (pal.text, pal.text_dim) };
+                    let (tc, dc) = if loud { (pal.on_sel(), pal.on_sel_dim()) } else if undone && !going { (pal.text_dim, pal.text_dim) } else { (pal.text, if going { pal.on_sel_dim() } else { pal.text_dim }) };
                     let when = when.map(|t| clock(t, &app.cfg.date_format)).unwrap_or_default();
                     let wg = crate::listing::tabular(ui, &when, FontId::proportional(small), 120.0, dc);
                     let ww = wg.size().x;

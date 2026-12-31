@@ -198,7 +198,7 @@ pub fn package(opf_text: &str, opf: &Path) -> Book {
 
 /// Text made safe for Markdown: nothing in it read as emphasis, code, a link, a formula
 /// or a block's start.
-fn md_escape(s: &str) -> String {
+pub(crate) fn md_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
     for c in s.chars() {
         if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '$' | '#' | '|' | '~') {

@@ -49,6 +49,16 @@ impl Watch {
                         if ev.mask & libc::IN_IGNORED != 0 {
                             continue;
                         }
+                        // Mochi: the kernel's queue was full and events were dropped: every
+                        // watched folder is read again.
+                        if ev.mask & libc::IN_Q_OVERFLOW != 0 {
+                            let all: Vec<PathBuf> = wds2.lock().unwrap().values().cloned().collect();
+                            if all.into_iter().any(|d| tx.send((d, None)).is_err()) {
+                                unsafe { libc::close(fd) };
+                                return;
+                            }
+                            continue;
+                        }
                         let Some(dir) = wds2.lock().unwrap().get(&ev.wd).cloned() else { continue };
                         let file = if name.is_empty() { None } else { Some(dir.join(std::ffi::OsStr::from_bytes(name))) };
                         if tx.send((dir, file)).is_err() {

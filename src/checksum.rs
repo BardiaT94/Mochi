@@ -55,6 +55,8 @@ impl Algo {
 pub fn clean(s: &str) -> String {
     let s = s.trim();
     let s = s.rsplit_once(" = ").map_or(s, |(_, h)| h);
+    // "sha256:ab..", as release pages and containers write it.
+    let s = s.split_once(':').filter(|(a, _)| ["md5", "sha1", "sha256", "sha512", "sha-1", "sha-256", "sha-512"].contains(&a.trim().to_ascii_lowercase().as_str())).map_or(s, |(_, h)| h.trim());
     let first = s.split_whitespace().next().unwrap_or("");
     // A tool's "hash  filename" line keeps only the hash; spaced groups join up.
     let hex = if Algo::for_hex(first).is_some() { first.to_string() } else { s.split_whitespace().collect() };

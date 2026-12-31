@@ -210,7 +210,8 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             tag=$GITHUB_REF_NAME
             for i in $(seq 60); do
-              gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx mochi-linux-x86_64.sha256 && break
+              # Both: they are uploaded side by side, and the small one is there first.
+              [ "$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null | grep -cxE 'mochi-linux-x86_64(\.sha256)?')" = 2 ] && break
               sleep 20
             done
           fi

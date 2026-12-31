@@ -185,11 +185,26 @@ fn listing(d: &Path) -> Option<Vec<(std::ffi::OsString, std::fs::Metadata)>> {
     Some(v)
 }
 
+/// Mochi: what a system keeps at the top of a disk (its trash, its indexes): no part of a
+/// sync, which would bring back what was thrown away, or mirror the trash into itself.
+fn system_kept(n: &std::ffi::OsStr) -> bool {
+    let n = n.to_string_lossy();
+    n == ".Trash" || n.strip_prefix(".Trash-").is_some_and(|u| !u.is_empty() && u.bytes().all(|b| b.is_ascii_digit()))
+        || [".Trashes", ".Spotlight-V100", ".fseventsd", ".DocumentRevisions-V100", ".TemporaryItems", "lost+found"].contains(&n.as_ref())
+        || n.eq_ignore_ascii_case("$RECYCLE.BIN") || n.eq_ignore_ascii_case("System Volume Information")
+}
+
 fn walk(from: &Path, to: &Path, p: &mut Plan, stop: &AtomicBool) {
     if stop.load(Ordering::Relaxed) {
         return;
     }
-    let (here, there) = (listing(from), listing(to));
+    let (mut here, mut there) = (listing(from), listing(to));
+    // Only at the top of a disk: lower down such a name is like any other.
+    if [from, to].iter().any(|d| crate::trashcan::topdir(d) == **d) {
+        for l in [&mut here, &mut there].into_iter().flatten() {
+            l.retain(|(n, _)| !system_kept(n));
+        }
+    }
     let (Some(here), Some(there)) = (&here, &there) else {
         p.unlisted.extend([(from, here.is_none()), (to, there.is_none())].into_iter().filter(|d| d.1).map(|d| d.0.to_path_buf()));
         return;
@@ -350,4 +365,19 @@ pub fn paint(p: &Painter, r: Rect, path: &Path, pal: &crate::theme::Palette) {
         Diff::Size | Diff::Inside => pal.warn,
     };
     p.rect_filled(Rect::from_min_max(pos2(r.left() + 1.0, r.top() + 3.0), pos2(r.left() + 3.5, r.bottom() - 3.0)), 1.0, col);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_disks_own_folders_are_known_by_name() {
+        for n in [".Trash", ".Trash-1000", ".Trashes", "$RECYCLE.BIN", "$Recycle.Bin", "System Volume Information", "lost+found"] {
+            assert!(system_kept(n.as_ref()), "{n}");
+        }
+        for n in ["Trash", ".Trash-", ".Trash-old", ".git", "photos"] {
+            assert!(!system_kept(n.as_ref()), "{n}");
+        }
+    }
 }

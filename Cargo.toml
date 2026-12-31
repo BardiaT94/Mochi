@@ -58,8 +58,8 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphic
 # already bring (glutin draws through CGL there without a feature).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSData", "NSEnumerator", "NSObject", "NSURL"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSData", "NSEnumerator", "NSObject", "NSURL", "NSGeometry", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSControl", "NSButton", "NSView", "NSWindow", "objc2-core-foundation"] }
 
 [features]
 # Test-only input driver (see src/testkit.rs).

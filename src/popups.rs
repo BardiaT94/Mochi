@@ -1224,8 +1224,8 @@ pub(crate) fn hint_chips(ui: &mut Ui, items: &[(&str, &str)], pal: &Palette) {
 }
 
 /// Full-width selectable row; returns its response. `paint` draws inside the rect. The
-/// keyboard's row is chosen as in every list (`kit::chosen`: lifted, the accent's mark at
-/// its edge); a row under the pointer lifts half as far.
+/// keyboard's row is chosen as in every list (`kit::chosen`: in the
+/// accent's tint); a row under the pointer lifts half as far.
 pub(crate) fn row(ui: &mut Ui, h: f32, selected: bool, pal: &Palette, paint: impl FnOnce(&Ui, Rect)) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     if selected {
@@ -1892,7 +1892,7 @@ fn goto(app: &mut App, ctx: &egui::Context, st: &mut GoToState) -> bool {
                 }
                 let sel = i == st.sel;
                 let in_root = st.input.trim().is_empty();
-                // Chosen quietly, with the accent's mark at the edge (`kit::chosen`); a
+                // Chosen quietly, in the accent's tint (`kit::chosen`); a
                 // high-contrast theme keeps its solid selection (`loud`).
                 let loud = sel && pal.strong;
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
@@ -2511,7 +2511,7 @@ fn palette_row(ui: &mut Ui, app: &App, c: Cmd, r: Rect, i: usize, look: &CmdLook
     let resp = ui.interact(r, Id::new(("palette row", i)), Sense::click());
     let hovered = resp.hovered() || ui.rect_contains_pointer(r);
     let inside = r.shrink(2.0);
-    // Chosen quietly, a lighter step with the accent's mark at its edge: a saturated
+    // Chosen quietly, in the accent's tint: a saturated
     // block in each column fought for the eye, and drowned the matched letters.
     if look.sel {
         crate::kit::chosen(ui.painter(), inside, 6, pal);
@@ -2520,7 +2520,7 @@ fn palette_row(ui: &mut Ui, app: &App, c: Cmd, r: Rect, i: usize, look: &CmdLook
     }
     // A high-contrast theme keeps its saturated selection, where the dim grey and the
     // accent would sink.
-    let (dim, acc) = if look.sel && pal.strong { (pal.on_sel_dim(), pal.on_sel()) } else { (pal.text_dim, pal.accent) };
+    let (dim, acc) = if look.sel && pal.strong { (pal.on_sel_dim(), pal.on_sel()) } else { (if look.sel { pal.on_sel_dim() } else { pal.text_dim }, pal.accent) };
     let tcol = if !enabled { dim.gamma_multiply(0.7) } else if look.sel { crate::kit::on_lift(pal) } else { pal.text };
     let cy = r.center().y;
     let mut out = None;
@@ -3235,6 +3235,7 @@ fn option_control_inner(ui: &mut Ui, app: &mut App, o: Opt, pal: &Palette, layou
         }
         return false;
     }
+    let here = matches!(o, Opt::Startup).then(|| app.tab().path.clone()).filter(|p| p.is_absolute() && !crate::tab::is_place(p) && p.is_dir());
     let c = &mut app.cfg;
     match o {
         Opt::Font => ui.add(egui::TextEdit::singleline(&mut c.font_family).hint_text(egui::RichText::new("System font").color(pal.text_dim)).desired_width(150.0).margin(egui::Margin::symmetric(5, 2))).lost_focus(),
@@ -3370,7 +3371,15 @@ fn option_control_inner(ui: &mut Ui, app: &mut App, o: Opt, pal: &Palette, layou
         Opt::MiddleClick => pick(ui, "middle", &mut c.middle_click, &pal, &[(MiddleClick::OpenInSplit, "Open in split"), (MiddleClick::OpenInNewTab, "Open in new tab")]),
         Opt::InspectorLayout => pick(ui, "insp", &mut c.inspector_layout, &pal, &[(InspectorLayout::Auto, "Auto"), (InspectorLayout::Right, "Right"), (InspectorLayout::Bottom, "Bottom")]),
         Opt::Startup => {
-            let mut opts: Vec<(Startup, String)> = vec![(Startup::LastSession, "Last session".into()), (Startup::Home, "Desktop".into())];
+            let mut opts: Vec<(Startup, String)> = vec![(Startup::LastSession, "Last session".into()), (Startup::Home, "Desktop".into()), (Startup::Computer, "Computer (the drives)".into())];
+            // Mochi: the folder chosen, and the one the window shows now, to choose.
+            let name = |p: &Path| p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
+            if let Startup::Folder(p) = &c.startup {
+                opts.push((c.startup.clone(), format!("Folder: {}", name(p))));
+            }
+            if let Some(p) = here.as_ref().filter(|p| c.startup != Startup::Folder(p.to_path_buf())) {
+                opts.push((Startup::Folder(p.to_path_buf()), format!("This folder: {}", name(p))));
+            }
             for l in layouts {
                 opts.push((Startup::Layout(l.clone()), format!("Layout: {l}")));
             }
@@ -4899,7 +4908,7 @@ fn meaning(app: &mut App, ctx: &egui::Context, st: &mut MeaningState) -> bool {
                 let marked: &[String] = if row.passage.is_some() { &words } else { &marks };
                 // On the selected row the dim grey and the accent sink into the selection.
                 let sel = i == st.sel;
-                let (text, dim, mark) = if sel && pal.strong { (pal.on_sel(), pal.on_sel_dim(), pal.on_sel()) } else { (pal.text, pal.text_dim, pal.accent) };
+                let (text, dim, mark) = if sel && pal.strong { (pal.on_sel(), pal.on_sel_dim(), pal.on_sel()) } else { (pal.text, if sel { pal.on_sel_dim() } else { pal.text_dim }, pal.accent) };
                 append_marked(&mut job, &name, marked, fmt(fs, text), fmt(fs, mark));
                 if row.passage.is_some() {
                     job.append(&format!("   {folder}"), 0.0, fmt(small, dim));
@@ -5136,17 +5145,17 @@ fn themes(app: &mut App, ctx: &egui::Context) -> bool {
             if lr.interact(Sense::click()).clicked() {
                 syntax = !syntax;
             }
-            // Mochi: Catppuccin's 14 accents, for its four flavours.
+            // Mochi: the theme's own accent, then Catppuccin's 14, for every theme.
             let shown = app.preview_theme.unwrap_or(current);
-            if crate::mochi::is_catppuccin(shown) {
+            {
                 fui.add_space(10.0);
                 fui.label(egui::RichText::new("Accent").size(12.5).color(pal.text_dim));
                 fui.spacing_mut().item_spacing.x = 3.0;
-                for (i, name) in crate::mochi::ACCENTS.iter().enumerate() {
+                for (i, name) in std::iter::once((crate::mochi::OWN, &"The theme's own")).chain(crate::mochi::ACCENTS.iter().enumerate()) {
                     if crate::ui::no_room(&fui, 110.0) {
                         break;
                     }
-                    let col = crate::mochi::accent_of(shown, i).unwrap_or(pal.accent);
+                    let col = crate::mochi::accent_of(shown, i);
                     let (r, resp) = fui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
                     crate::ui::note_control(&fui, r, "accent swatch");
                     let on = crate::mochi::accent_index() == i;
@@ -5156,6 +5165,11 @@ fn themes(app: &mut App, ctx: &egui::Context) -> bool {
                     }
                     if resp.on_hover_text(*name).clicked() {
                         accent_pick = Some(i);
+                    }
+                    if i == crate::mochi::OWN {
+                        // Apart from the fourteen: the one that changes with the theme.
+                        let (g, _) = fui.allocate_exact_size(vec2(9.0, 20.0), Sense::hover());
+                        fui.painter().line_segment([pos2(g.center().x, g.top() + 3.0), pos2(g.center().x, g.bottom() - 3.0)], Stroke::new(1.0, pal.border));
                     }
                 }
             }
@@ -5240,7 +5254,7 @@ fn themes(app: &mut App, ctx: &egui::Context) -> bool {
                                     ui.painter().rect_stroke(r, CornerRadius::same(12), Stroke::new(2.0, pal.accent), StrokeKind::Inside);
                                     let c = pos2(preview.right() - 8.0, ty + name_h / 2.0);
                                     ui.painter().circle_filled(c, 8.0, pal.accent);
-                                    ui.painter().add(egui::Shape::line(vec![c + vec2(-3.5, 0.2), c + vec2(-1.0, 2.7), c + vec2(3.7, -2.3)], Stroke::new(1.6, Color32::WHITE)));
+                                    ui.painter().add(egui::Shape::line(vec![c + vec2(-3.5, 0.2), c + vec2(-1.0, 2.7), c + vec2(3.7, -2.3)], Stroke::new(1.6, pal.on_accent())));
                                 }
                                 if focus {
                                     ui.painter().rect_stroke(r.expand(3.0), CornerRadius::same(15), Stroke::new(1.5, pal.text.gamma_multiply(0.8)), StrokeKind::Inside);
@@ -5280,7 +5294,7 @@ fn themes(app: &mut App, ctx: &egui::Context) -> bool {
         app.set_config_changed();
     }
     if let Some(i) = accent_pick {
-        app.cfg.accent = crate::mochi::ACCENTS[i].into();
+        app.cfg.accent = crate::mochi::ACCENTS.get(i).copied().unwrap_or(crate::mochi::DEFAULT_ACCENT).into();
         app.set_config_changed();
     }
     // (Not the click that opened it.)
@@ -6419,7 +6433,9 @@ fn main_menu(app: &mut App, ctx: &egui::Context) -> bool {
         return false;
     }
     let mut run = None;
-    let (_, rect) = anchored(ctx, "mainmenu", pos2(8.0, crate::ui::TITLE_H), 280.0, &pal, |ui| {
+    // Under its button: at the left, or at the right end of a Mac's window.
+    let x = if crate::ui::system_buttons() { ctx.content_rect().right() } else { 8.0 };
+    let (_, rect) = anchored(ctx, "mainmenu", pos2(x, crate::ui::TITLE_H), 280.0, &pal, |ui| {
         for c in [Cmd::NewWindow, Cmd::NewTab] {
             if cmd_item(ui, app, c) {
                 run = Some(c);
@@ -7973,7 +7989,7 @@ fn paint_cat_glyph(p: &egui::Painter, r: Rect, cat: Cat, col: Color32) {
         Cat::Quick => crate::ui::star(p, r.center(), r.width() * 0.48, col, false),
         Cat::Folder => paint_glyph(p, r, Glyph::Folder, col),
         Cat::Files => paint_glyph(p, r, Glyph::Docs, col),
-        Cat::Selection => checkbox_glyph(p, r.shrink(1.5), true, &crate::theme::Palette { accent: Color32::TRANSPARENT, text: col, text_dim: col, ..crate::theme::palette(ThemeName::Midnight) }),
+        Cat::Selection => checkbox_glyph(p, r.shrink(1.5), true, &crate::theme::Palette { accent: Color32::TRANSPARENT, text: col, text_dim: col, ..crate::theme::palette(ThemeName::Mocha) }),
         Cat::Tabs => {
             let st = Stroke::new(1.2, col);
             let b = r.shrink(1.5);

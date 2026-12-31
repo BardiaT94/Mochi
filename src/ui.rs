@@ -16,7 +16,39 @@ use crate::theme::{Glyph, Palette, paint_glyph};
 // Mochi: taller bars (title and tabs, path, status).
 pub const TITLE_H: f32 = 48.0;
 /// macOS: room at the window's top left for its own close, minimise and zoom buttons.
-pub const MAC_LIGHTS: f32 = if cfg!(target_os = "macos") { 70.0 } else { 0.0 };
+/// (macOS 27's end 78 points from the edge where mac/lights.rs puts them; measured.)
+const MAC_LIGHTS: f32 = 86.0;
+/// The menu's button from the bar's right end on a Mac: over the panel's ⋮ below it.
+const MENU_IN: f32 = 16.0;
+/// Where the first of them stands (mac/lights.rs): over the sidebar's section arrows.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const LIGHTS_LEFT: f32 = 18.0;
+
+#[cfg(test)]
+thread_local! {
+    /// Simulations: lay the window out as on a Mac.
+    pub static AS_MAC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The window's buttons are the system's, at the top left (macOS): none are drawn, and the
+/// menu's button is at the right end, the side they leave free, where the others are on
+/// Linux and Windows.
+pub fn system_buttons() -> bool {
+    #[cfg(test)]
+    if AS_MAC.get() {
+        return true;
+    }
+    #[cfg(feature = "testkit")]
+    if std::env::var_os("MAIA_AS_MAC").is_some() {
+        return true;
+    }
+    cfg!(target_os = "macos")
+}
+
+/// The room they need at the top left: none in full screen, where they are hidden.
+pub fn lights_room(ctx: &egui::Context) -> f32 {
+    if system_buttons() && !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) { MAC_LIGHTS / ctx.zoom_factor() } else { 0.0 }
+}
 pub const TAB_H: f32 = 40.0;
 /// A pinned tab: its icon with room either side.
 const PIN_TAB_W: f32 = 40.0;
@@ -435,17 +467,30 @@ impl App {
         if self.sidebar {
             // A narrow window keeps room beside it for the title bar's window buttons and
             // tab list; a wide sidebar left them on top of each other.
-            let most = 420f32.min(ctx.content_rect().width() - 230.0).max(150.0);
+            let most = 436f32.min(ctx.content_rect().width() - 230.0).max(150.0 + 2.0 * crate::mochi::GUTTER);
             let r = ctx.root_ui(|root| {
                 egui::Panel::left("sidebar")
                     .resizable(true)
                     .show_separator_line(false)
-                    .default_size(self.sidebar_width)
-                    .size_range(150.0..=most)
-                    .frame(egui::Frame::NONE.fill(pal.sidebar))
-                    .show(root, |ui| crate::sidebar::sidebar(self, ui))
+                    .default_size(self.sidebar_width + 2.0 * crate::mochi::GUTTER)
+                    .size_range(150.0 + 2.0 * crate::mochi::GUTTER..=most)
+                    .frame(egui::Frame::NONE.fill(pal.bg))
+                    .show(root, |ui| {
+                        // Mochi: a card as the panels are, beside them and as tall: the
+                        // menu's button and the tabs share the strip above. A tone quieter
+                        // than the panels, which hold what the window is for.
+                        let g = crate::mochi::GUTTER;
+                        let all = ui.max_rect();
+                        let card = Rect::from_min_max(pos2(all.left() + g, all.top() + TITLE_H), pos2(all.right() - g, all.bottom() - g));
+                        ui.painter().rect(card, CornerRadius::same(if self.cfg.round_corners { crate::mochi::CARD_R } else { 0 }), pal.sidebar, if pal.strong { Stroke::new(1.0, pal.border) } else { Stroke::NONE }, StrokeKind::Inside);
+                        let inner = Rect::from_min_max(pos2(card.left(), all.top()), pos2(card.right(), card.bottom() - 6.0));
+                        ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| crate::sidebar::sidebar(self, ui));
+                        // The panel keeps its width, not its content's.
+                        ui.expand_to_include_rect(all);
+                    })
             });
-            self.sidebar_width = r.response.rect.width();
+            // The card's own width is what is kept, as widths saved before it were.
+            self.sidebar_width = r.response.rect.width() - 2.0 * crate::mochi::GUTTER;
         }
         // ------------------------------------------------ title bar
         ctx.root_ui(|root| {
@@ -617,10 +662,9 @@ impl App {
         let mut ui = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(vec2(6.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
         // Menu and sidebar toggle live in the sidebar header while it is shown.
         if !self.sidebar {
-            ui.add_space(MAC_LIGHTS);
-            let r = glyph_button(&mut ui, Glyph::Menu, "", true, &pal);
-            if cmd_tip(r, None, Cmd::MainMenu, &self.keymap, &pal).clicked() {
-                self.popup = if matches!(self.popup, Popup::MainMenu) { Popup::None } else { Popup::MainMenu };
+            ui.add_space(lights_room(ui.ctx()));
+            if !system_buttons() {
+                self.menu_button(&mut ui);
             }
             let (r, resp) = ui.allocate_exact_size(vec2(28.0, 26.0), Sense::click());
             if resp.hovered() {
@@ -638,8 +682,8 @@ impl App {
         // (left/right splits get one strip each); the window buttons stay at the far right.
         // Window buttons (3 × 40), a gap, the tab-list chevron (26) and the spacing between
         // those five items, plus a small margin before the last tab strip.
-        // macOS: its own buttons are at the left (MAC_LIGHTS), none drawn here.
-        let own_buttons = if cfg!(target_os = "macos") { 0.0 } else { 3.0 * 40.0 };
+        // macOS: its own buttons are at the left, none drawn here; the menu's is instead.
+        let own_buttons = if system_buttons() { crate::kit::ITEM.x + MENU_IN } else { 3.0 * 40.0 };
         let right_reserved = own_buttons + 4.0 + 34.0 + 4.0 * ui.spacing().item_spacing.x + 6.0;
         let mut tops: Vec<(u64, Rect)> = {
             let mut leaves = vec![];
@@ -674,7 +718,11 @@ impl App {
         ui.allocate_space(vec2((rect.right() - right_reserved - ui.cursor().min.x).max(0.0), 1.0));
         // Tab search chevron + window buttons on the right.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let own: &[(u8, &str)] = if cfg!(target_os = "macos") { &[] } else { &[(2, "Close"), (1, "Maximize"), (0, "Minimize")] };
+            if system_buttons() {
+                ui.add_space(MENU_IN);
+                self.menu_button(ui);
+            }
+            let own: &[(u8, &str)] = if system_buttons() { &[] } else { &[(2, "Close"), (1, "Maximize"), (0, "Minimize")] };
             for &(kind, tip) in own {
                 let (r, resp) = ui.allocate_exact_size(vec2(40.0, TITLE_H), Sense::click());
                 note_control(ui, r, "window button");
@@ -727,6 +775,14 @@ impl App {
                 self.popup = Popup::tab_search();
             }
         });
+    }
+
+    /// The button of the main menu: left of the sidebar's own, or on a Mac at the right end.
+    pub fn menu_button(&mut self, ui: &mut Ui) {
+        let r = glyph_button_as(ui, Glyph::Menu, "Menu", true, &self.pal, "main menu button");
+        if cmd_tip(r, None, Cmd::MainMenu, &self.keymap, &self.pal).clicked() {
+            self.popup = if matches!(self.popup, Popup::MainMenu) { Popup::None } else { Popup::MainMenu };
+        }
     }
 
     /// Tab strip for a panel within the current horizontal layout.
@@ -853,7 +909,8 @@ impl App {
             let title = t.title();
             if !t.pinned {
                 let font = FontId::proportional(self.cfg.font_size - 0.5);
-                let tcol = if is_active { pal.text } else { pal.text_dim };
+                // On a high-contrast theme's bright pill the words turn dark, as in the list.
+                let tcol = if is_active { crate::kit::on_lift(&pal) } else { pal.text_dim };
                 let g = listing::elided(ui, &title, font.clone(), text_rect.width(), tcol);
                 let (gw, gy) = (g.size().x, r.center().y - g.size().y / 2.0);
                 ui.painter().galley(pos2(text_rect.left(), gy), g, pal.text);
@@ -862,7 +919,7 @@ impl App {
                 if let Some(h) = hints.get(&t.id) {
                     let room = text_rect.width() - gw;
                     if room >= 36.0 {
-                        let hg = listing::elided(ui, &format!(" · {h}"), font, room, pal.text_dim.gamma_multiply(if is_active { 1.0 } else { 0.8 }));
+                        let hg = listing::elided(ui, &format!(" · {h}"), font, room, if is_active && pal.strong { tcol } else { pal.text_dim.gamma_multiply(if is_active { 1.0 } else { 0.8 }) });
                         ui.painter().galley(pos2(text_rect.left() + gw, gy), hg, pal.text_dim);
                     }
                 }
@@ -874,7 +931,7 @@ impl App {
                 if ch {
                     crate::mochi::pill(ui.painter(), cr, if is_active { pal.cursor } else { pal.raised });
                 }
-                paint_glyph(ui.painter(), cr.shrink(3.0), Glyph::Close, if ch { pal.text } else { pal.text_dim });
+                paint_glyph(ui.painter(), cr.shrink(3.0), Glyph::Close, if is_active && pal.strong { crate::kit::on_lift(&pal) } else if ch { pal.text } else { pal.text_dim });
                 if ch && resp.clicked() {
                     actions.push(Action::CloseTab { panel: panel_id, idx: i });
                     continue;
@@ -1516,7 +1573,7 @@ impl App {
             let fresh = i >= kept && rise < 1.0;
             let room = widths[i].min(rect.right() - x - 2.0).max(20.0);
             let dropped = matches!(&self.popup, Popup::PathDropdown(st) if st.panel == id && st.dir == *p);
-            let g = listing::elided(ui, label, font.clone(), room - 14.0, if last || dropped { pal.text } else { pal.text_dim });
+            let g = listing::elided(ui, label, font.clone(), room - 14.0, if last && !dropped { crate::kit::on_lift(&pal) } else if dropped { pal.text } else { pal.text_dim });
             // Shortened segments take only the width of their (elided) text.
             let w = (g.size().x + 16.0).min(room);
             let r = Rect::from_min_size(pos2(x, rect.top()), vec2(w, rect.height()));
@@ -1528,7 +1585,7 @@ impl App {
                 ui.painter().rect_filled(r, rad, crate::kit::touch(&pal));
             }
             let (dy, a) = if fresh { (6.0 * (1.0 - rise), rise) } else { (0.0, 1.0) };
-            let tc = if last || dropped { pal.text } else if resp.hovered() { pal.text } else { pal.text_dim };
+            let tc = if last && !dropped { crate::kit::on_lift(&pal) } else if dropped { pal.text } else if resp.hovered() { pal.text } else { pal.text_dim };
             ui.painter().galley(pos2(r.left() + 8.0, r.center().y - g.size().y / 2.0 + dy), g, tc.gamma_multiply(a));
             if last {
                 here = Some(r);

@@ -637,20 +637,27 @@ pub fn open_plain(p: &Path) -> Option<std::fs::File> {
 }
 
 /// Unique destination name: "name (1).ext", "name (2).ext", ...
-pub fn unique_dest(dir: &Path, name: &str) -> PathBuf {
+pub fn unique_dest(dir: &Path, name: impl AsRef<std::ffi::OsStr>) -> PathBuf {
+    // Mochi: numbered by the name's own bytes, so one that isn't UTF-8 keeps them.
+    let name = name.as_ref();
     let cand = dir.join(name);
     if fs::symlink_metadata(&cand).is_err() {
         return cand;
     }
     let p = Path::new(name);
+    let text = name.to_string_lossy();
     let (stem, ext) = match (p.file_stem(), p.extension()) {
-        (Some(s), Some(e)) if !name.starts_with('.') || name.matches('.').count() > 1 => {
-            (s.to_string_lossy().into_owned(), format!(".{}", e.to_string_lossy()))
-        }
-        _ => (name.to_string(), String::new()),
+        (Some(s), Some(e)) if !text.starts_with('.') || text.matches('.').count() > 1 => (s, Some(e)),
+        _ => (name, None),
     };
     for i in 1.. {
-        let c = dir.join(format!("{stem} ({i}){ext}"));
+        let mut n = stem.to_os_string();
+        n.push(format!(" ({i})"));
+        if let Some(e) = ext {
+            n.push(".");
+            n.push(e);
+        }
+        let c = dir.join(n);
         if fs::symlink_metadata(&c).is_err() {
             return c;
         }

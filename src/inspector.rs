@@ -785,6 +785,32 @@ impl Inspector {
                     return;
                 }
             }
+            // Mochi: without LibreOffice, a document's own text: headings, lists, tables.
+            if crate::docview::can(e.ext()) {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let (path, ctx) = (e.path.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    let c = match crate::docview::read(&path) {
+                        Ok(md) => {
+                            let lines: Vec<String> = md.lines().map(String::from).collect();
+                            // No folder: a link in a document leads nowhere from here.
+                            let view = crate::markdown::View::new(crate::markdown::parse(&lines, None));
+                            Content::Text { lines, truncated: false, spans: None, prose: true, rich: Some(Box::new(Rich::Book(Box::new(view)))), end: 0, from_end: false }
+                        }
+                        Err(why) => Content::Note(why),
+                    };
+                    let _ = tx.send(c);
+                    ctx.request_repaint();
+                });
+                self.pending = Some(rx);
+                self.set(Content::Loading);
+                return;
+            }
+            // The older formats can't be read here: say what would show them.
+            if matches!(e.ext(), "doc" | "xls" | "ppt") {
+                self.set(Content::Note("Showing this older Office file needs LibreOffice".into()));
+                return;
+            }
             if (mime.starts_with("video/") || mime.starts_with("audio/")) && crate::media::have("ffprobe") {
                 let (tx, rx) = std::sync::mpsc::channel();
                 let (path, ctx) = (e.path.clone(), ctx.clone());

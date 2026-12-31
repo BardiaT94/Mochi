@@ -480,7 +480,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context, st: &mut State) -> bool {
                     let row = &st.rows[rows[j]];
                     let on = j == st.sel;
                     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::click());
-                    // Chosen quietly, the accent's mark at its edge (`kit::chosen`); a
+                    // Chosen quietly, in the accent's tint (`kit::chosen`); a
                     // high-contrast theme keeps its solid selection.
                     let hot = resp.hovered() || ui.rect_contains_pointer(r);
                     if on {
@@ -491,7 +491,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context, st: &mut State) -> bool {
                     if resp.clicked() {
                         st.sel = j;
                     }
-                    let (tc, dc) = if on && pal.strong { (pal.on_sel(), pal.on_sel_dim()) } else { (pal.text, pal.text_dim) };
+                    let (tc, dc) = if on && pal.strong { (pal.on_sel(), pal.on_sel_dim()) } else { (pal.text, if on { pal.on_sel_dim() } else { pal.text_dim }) };
                     let cy = r.center().y;
                     // Right to left: Stop (for the user's own, on the row chosen or pointed
                     // at, the chosen one's with its key), then whose it is.

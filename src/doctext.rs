@@ -153,7 +153,7 @@ fn xml_text(x: &str) -> String {
     out
 }
 
-fn decode_into(s: &str, out: &mut String) {
+pub(crate) fn decode_into(s: &str, out: &mut String) {
     let mut rest = s;
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);

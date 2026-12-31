@@ -517,7 +517,7 @@ impl App {
             let layout = match &app.cfg.startup {
                 Startup::LastSession => session.layout.clone(),
                 Startup::Layout(name) => app.ud.layouts.get(name).cloned(),
-                Startup::Home => None,
+                Startup::Home | Startup::Computer | Startup::Folder(_) => None,
             };
             if let Some(l) = layout {
                 restored = app.apply_layout(&l);
@@ -526,7 +526,12 @@ impl App {
         if !restored {
             let id = app.alloc_id();
             // Mochi: a launch without folders opens on the Desktop.
-            let first = paths.first().cloned().unwrap_or_else(|| dirs::desktop_dir().filter(|d| d.is_dir()).unwrap_or_else(fsx::home));
+            let first = paths.first().cloned().unwrap_or_else(|| match &app.cfg.startup {
+                Startup::Computer => PathBuf::from(COMPUTER),
+                // Gone since (a drive not plugged in): the nearest folder above it.
+                Startup::Folder(p) => p.ancestors().find(|d| d.is_dir()).map(Path::to_path_buf).unwrap_or_else(fsx::home),
+                _ => dirs::desktop_dir().filter(|d| d.is_dir()).unwrap_or_else(fsx::home),
+            });
             let t = app.make_tab(first);
             let mut p = Panel::new(id, t);
             for extra in paths.iter().skip(1) {
@@ -1352,14 +1357,14 @@ impl App {
     }
 
     /// Match the desktop's light or dark: back to the theme last left, when it fits, else
-    /// Midnight or Paper.
+    /// Catppuccin's Mocha or Latte.
     pub fn follow_system(&mut self, dark: bool) {
         if self.cfg.theme.is_light() != dark {
             return;
         }
         let back = self.other_theme.filter(|t| t.is_light() != dark);
         self.other_theme = Some(self.cfg.theme);
-        self.cfg.theme = back.unwrap_or(if dark { theme::ThemeName::Midnight } else { theme::ThemeName::Paper });
+        self.cfg.theme = back.unwrap_or(if dark { theme::ThemeName::Mocha } else { theme::ThemeName::Latte });
         self.set_config_changed();
     }
 
@@ -2164,7 +2169,7 @@ impl App {
                     if mods.ctrl || mods.alt || t.trim().is_empty() {
                         continue;
                     }
-                    let at_side = self.sidebar && self.side_focus && ctx.pointer_hover_pos().is_some_and(|p| p.x < self.sidebar_width);
+                    let at_side = self.sidebar && self.side_focus && ctx.pointer_hover_pos().is_some_and(|p| p.x < self.sidebar_width + 2.0 * crate::mochi::GUTTER);
                     match self.cfg.char_key_action {
                         _ if at_side => crate::sidebar::type_into(t),
                         config::CharKeyAction::Jump => self.jump_to(t),
@@ -3933,7 +3938,7 @@ impl App {
             .filter_map(|it| {
                 let taken = std::fs::symlink_metadata(&it.original).is_ok();
                 let to = match (taken, it.original.parent(), it.original.file_name()) {
-                    (true, Some(dir), Some(name)) if !replace => fsx::unique_dest(dir, &name.to_string_lossy()),
+                    (true, Some(dir), Some(name)) if !replace => fsx::unique_dest(dir, name),
                     _ => it.original.clone(),
                 };
                 if taken && replace {
@@ -3980,6 +3985,9 @@ impl App {
         };
         let here = |p: &Path| std::fs::symlink_metadata(p).is_ok();
         let mut errs = 0;
+        // Mochi: files somebody worked on since they were made stay where they are.
+        let mut kept: Vec<PathBuf> = vec![];
+        let untouched = crate::redo::untouched;
         let mut moved_back = ops::Changed::default();
         // What Redo would do again: the part of the change that was taken back.
         let again = match &u.kind {
@@ -4007,13 +4015,15 @@ impl App {
                 self.follow_pins(&back);
                 UndoKind::Rename(pairs.iter().filter(|(from, to)| here(from) && !here(to)).cloned().collect())
             }
-            UndoKind::Copied(made, replaced) => {
+            UndoKind::Copied(all, replaced) => {
+                let (made, replaced) = (untouched(all, made, &mut kept), &untouched(replaced, made, &mut vec![]));
                 // The copies over something: theirs back from the trash in their place.
                 let swapped = crate::redo::swap_each(replaced, &mut errs);
                 let gone = crate::redo::trash_each(made.iter().filter(|p| !replaced.contains(p)), &mut errs);
                 UndoKind::Copied(gone.into_iter().chain(swapped.iter().cloned()).collect(), swapped)
             }
-            UndoKind::Synced(made, replaced, removed) => {
+            UndoKind::Synced(all, replaced, removed) => {
+                let (made, replaced) = (untouched(all, made, &mut kept), &untouched(replaced, made, &mut vec![]));
                 let swapped = crate::redo::swap_each(replaced, &mut errs);
                 let gone = crate::redo::trash_each(made.iter().filter(|p| !replaced.contains(p)), &mut errs);
                 // What mirroring removed, back where it was.
@@ -4061,6 +4071,7 @@ impl App {
                 UndoKind::Move(back.into_iter().map(|(d, s)| (s, d)).collect())
             }
             UndoKind::Created(paths) => {
+                let paths = &untouched(paths, made, &mut kept);
                 let gone = crate::redo::trash_each(paths.iter(), &mut errs);
                 for p in paths {
                     moved_back.gone.push(p.clone());
@@ -4116,12 +4127,20 @@ impl App {
         } else {
             self.show_changed(&moved_back);
         }
+        let left = match kept.as_slice() {
+            [] => String::new(),
+            [one] => format!("{} stays: it was changed since", one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+            v => format!("{} files stay: they were changed since", v.len()),
+        };
         if errs > 0 {
             self.toast(format!("Undo “{}” partly failed", u.label));
+        } else if !left.is_empty() {
+            self.toast(left);
         } else {
             self.toast(format!("Undid “{}”", u.label));
         }
-        errs == 0
+        // Undo History stops here too: what was kept is for the person to look at.
+        errs == 0 && kept.is_empty()
     }
 
     // ---------------------------------------------------------------- actions
@@ -4210,8 +4229,7 @@ impl App {
                 }
                 if link {
                     for p in &paths {
-                        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        let _ = crate::compat::fs::symlink(p, fsx::unique_dest(&dest, &name));
+                        let _ = crate::compat::fs::symlink(p, fsx::unique_dest(&dest, p.file_name().unwrap_or_default()));
                     }
                     return;
                 }

@@ -195,6 +195,11 @@ pub fn claim_at(sock: &Path) -> Option<UnixListener> {
         }
         Err(_) => None,
     }
+    // Mochi: this user's only, also where the socket has to be in /tmp.
+    .inspect(|_| {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(sock, std::fs::Permissions::from_mode(0o600));
+    })
 }
 
 pub fn parse(msg: &[u8]) -> Option<Request> {

@@ -294,6 +294,10 @@ impl Runner {
             window.pre_present_notify();
         }
         let _ = gl.surface.swap_buffers(&gl.context);
+        // The system's window buttons in the middle of the bar Mochi draws under them, in
+        // the window's own points (Mochi's zoom does not move them).
+        #[cfg(target_os = "macos")]
+        crate::lights::place(window, crate::ui::LIGHTS_LEFT as f64, crate::ui::TITLE_H as f64 / 2.0 * self.ctx.zoom_factor() as f64);
         if !self.shown {
             window.set_visible(true);
             self.shown = true;

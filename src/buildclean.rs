@@ -52,13 +52,22 @@ pub fn kind_by_name(name: &str, siblings: &dyn Fn(&str) -> bool) -> Option<&'sta
     })
 }
 
+/// What Python, pip and the tools around them put in an environment's own folder.
+const IN_ENV: &[&str] = &[
+    "pyvenv.cfg", "bin", "scripts", "lib", "lib64", "include", "share", "etc", "man", "doc", ".gitignore", ".lock", "cachedir.tag",
+    "pip-selfcheck.json", "pipx_metadata.json", "uv-receipt.toml", ".ds_store", "desktop.ini", "thumbs.db", "__pycache__",
+];
+
 /// What a folder is by what it holds: a Python environment (pyvenv.cfg) or a cache that
-/// says so (CACHEDIR.TAG, from the cache directory standard).
-pub fn kind_by_contents(names: &dyn Fn(&str) -> bool) -> Option<&'static str> {
-    if names("pyvenv.cfg") {
-        Some("Python environment")
-    } else if names("CACHEDIR.TAG") {
-        Some("Cache")
+/// says so (CACHEDIR.TAG, from the cache directory standard). Mochi: an environment only
+/// when nothing else is in it: `python -m venv .` puts one in the project's own folder,
+/// and the project is not something an install brings back.
+pub fn kind_by_contents(names: &[&str]) -> Option<&'static str> {
+    if names.contains(&"pyvenv.cfg") {
+        names.iter().all(|n| IN_ENV.contains(&n.to_lowercase().as_str())).then_some("Python environment")
+    } else if names.contains(&"CACHEDIR.TAG") {
+        // The same for a cache's mark in a folder that is under git.
+        (!names.contains(&".git")).then_some("Cache")
     } else {
         None
     }
@@ -117,8 +126,10 @@ impl Scan {
                     });
                 }
                 walk(&root, &st, &mut |f: Found| {
-                    let _ = size_tx.send(f.path.clone());
+                    // Said before it is sized: a quick size had no row to go to.
+                    let p = f.path.clone();
                     let _ = tx.send(Msg::Found(f));
+                    let _ = size_tx.send(p);
                     ctx.request_repaint();
                 });
                 drop(size_tx);
@@ -151,7 +162,7 @@ pub fn walk(root: &Path, stop: &AtomicBool, found: &mut dyn FnMut(Found)) {
         }).collect();
         let has = |n: &str| kids.iter().any(|k| k.0 == n);
         if d != root {
-            if let Some(kind) = kind_by_contents(&has) {
+            if let Some(kind) = kind_by_contents(&kids.iter().map(|k| k.0.as_str()).collect::<Vec<_>>()) {
                 let modified = std::fs::metadata(&d).and_then(|m| m.modified()).ok();
                 found(Found { path: d, kind, modified, size: None });
                 continue;

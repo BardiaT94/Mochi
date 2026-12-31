@@ -5619,11 +5619,11 @@ mod journeys {
         let mut s = Sim::new(&home, vec2(1280.0, 800.0));
         // Pictures in a dark theme and a light one.
         let shots = |s: &mut Sim, name: &str| {
-            for (theme, look) in [(crate::theme::ThemeName::Midnight, "dark"), (crate::theme::ThemeName::Paper, "light")] {
+            for (theme, look) in [(crate::theme::ThemeName::Carbonfox, "dark"), (crate::theme::ThemeName::Paper, "light")] {
                 s.app.cfg.theme = theme;
                 shot_still(s, &format!("{name}-{look}"));
             }
-            s.app.cfg.theme = crate::theme::ThemeName::Midnight;
+            s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
             s.idle(2);
         };
         s.cmd(Computer);
@@ -6320,7 +6320,7 @@ mod journeys {
         let home = fixture("lockpack");
         let d = home.join("Documents");
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.cmd(ViewDetails);
         s.settle();
         select_names(&mut s, &["notes.txt", "report.md"]);
@@ -7407,22 +7407,20 @@ mod journeys {
         assert_eq!(s.app.pal.panel, crate::theme::palette(crate::config::Config::default().theme).panel, "the chosen theme is back");
         // Typing searches, by name or by its line.
         s.act("key ctrl+a");
-        s.act("text tokyo");
+        s.act("text solarized");
         s.idle(3);
-        let tokyo = ThemeName::ALL.iter().filter(|t| t.label().contains("Tokyo")).count();
-        assert_eq!(shown(&s), tokyo, "the Tokyo themes only");
-        assert!(ctl(&s, "Tokyo Night").is_some());
-        let tokyo_dark = ThemeName::ALL.iter().filter(|t| t.label().contains("Tokyo") && !t.is_light()).count();
-        assert!(s.texts.iter().any(|(_, t)| *t == format!("Dark · {tokyo_dark}")), "the group says how many it shows");
+        assert_eq!(shown(&s), 2, "the Solarized themes only");
+        assert!(ctl(&s, "Solarized Dark").is_some());
+        assert!(some_text(&s, "Dark · 1"), "the group says how many it shows");
         s.act("key ctrl+a");
         s.act("text warm and retro");
         s.idle(3);
         assert!(ctl(&s, "Gruvbox").is_some(), "found by its line");
         s.act("key ctrl+a");
-        s.act("text monokai pro");
+        s.act("text gruvbox");
         s.idle(3);
-        assert_eq!(shown(&s), 2, "Monokai Pro and its light one");
-        assert!(ctl(&s, "Monokai Pro").is_some() && ctl(&s, "Monokai Pro Light").is_some());
+        assert_eq!(shown(&s), 2, "Gruvbox and its light one");
+        assert!(ctl(&s, "Gruvbox").is_some() && ctl(&s, "Gruvbox Light").is_some());
         s.act("key ctrl+a");
         s.act("text zzzz");
         s.idle(3);
@@ -7492,15 +7490,25 @@ mod journeys {
         s.resize(1280.0, 800.0);
         s.idle(3);
         // Found by typing (it may be scrolled out of view), then a click keeps it.
-        s.act("text tokyo night");
+        s.act("text solarized dark");
         s.idle(3);
-        click_control(&mut s, "Tokyo Night");
+        click_control(&mut s, "Solarized Dark");
         s.idle(3);
-        assert_eq!(s.app.cfg.theme, ThemeName::TokyoNight);
+        assert_eq!(s.app.cfg.theme, ThemeName::SolarizedDark);
         s.act("move 5 5");
         s.idle(3);
-        assert_eq!(s.app.pal.syntax, Syntax::of(ThemeName::TokyoNight), "code takes the theme's colours");
-        s.shot("theme-picker-tokyo");
+        assert_eq!(s.app.pal.syntax, Syntax::of(ThemeName::SolarizedDark), "code takes the theme's colours");
+        s.shot("theme-picker-solarized");
+        // An accent goes with any theme, and the first swatch is the theme's own again.
+        let own = s.app.pal.accent;
+        let sw = controls_named("accent swatch");
+        assert_eq!(sw.len(), 15, "the theme's own and fourteen more");
+        s.act(&format!("click {:.0} {:.0}", sw[1 + 4].center().x, sw[1 + 4].center().y));
+        s.idle(3);
+        assert_eq!((s.app.cfg.accent.as_str(), s.app.pal.accent), ("Red", crate::mochi::accent_of(ThemeName::SolarizedDark, 4)));
+        s.act(&format!("click {:.0} {:.0}", sw[0].center().x, sw[0].center().y));
+        s.idle(3);
+        assert_eq!((s.app.cfg.accent.as_str(), s.app.pal.accent), ("Theme", own));
         // The code colours' switch, in the picker.
         s.app.cfg.syntax_theme = false;
         s.idle(3);
@@ -11299,7 +11307,7 @@ mod journeys {
         *crate::ollama::TEST_HOST.lock().unwrap() = Some(addr);
         let shots = std::env::var_os("MAIA_SIM_SHOTS").is_some();
         let only = std::env::var("MAIA_SIM_AUDIT").unwrap_or_default().to_lowercase();
-        for theme in [ThemeName::Midnight, ThemeName::Paper, ThemeName::Latte, ThemeName::Gruvbox] {
+        for theme in [ThemeName::Carbonfox, ThemeName::Paper, ThemeName::Latte, ThemeName::Gruvbox] {
             for (w, h) in [(1280.0, 800.0), (720.0, 480.0)] {
                 let tag = format!("{}-{w}", theme.label().to_lowercase().replace(' ', ""));
                 if !tag.contains(&only) {
@@ -11968,7 +11976,7 @@ mod journeys {
         go(&mut s, &d);
         // A narrow inspector, the bottom dock and a light theme: every preview again.
         let files = ["README.md", "package.json", "config.toml", "ci.yml", "people.csv", "wide.csv", "data.db", ".env", "app.log", "broken.json"];
-        for (pass, (ratio, layout, theme)) in [(0.18, crate::config::InspectorLayout::Right, crate::theme::ThemeName::Midnight), (0.5, crate::config::InspectorLayout::Bottom, crate::theme::ThemeName::Midnight), (0.4, crate::config::InspectorLayout::Right, crate::theme::ThemeName::Paper)].into_iter().enumerate() {
+        for (pass, (ratio, layout, theme)) in [(0.18, crate::config::InspectorLayout::Right, crate::theme::ThemeName::Carbonfox), (0.5, crate::config::InspectorLayout::Bottom, crate::theme::ThemeName::Carbonfox), (0.4, crate::config::InspectorLayout::Right, crate::theme::ThemeName::Paper)].into_iter().enumerate() {
             let id = s.app.active;
             s.app.cfg.theme = theme;
             if let Some(p) = s.app.panels.get_mut(&id) {
@@ -12026,7 +12034,7 @@ mod journeys {
         }
         let _reset = Reset;
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.cmd(ToggleInspector);
         s.settle();
         let log = || std::fs::read_to_string(fake.join("soffice.log")).unwrap_or_default().lines().count();
@@ -12125,7 +12133,7 @@ mod journeys {
         }
         let _reset = Reset;
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.settle();
         let calls = || crate::tests::fake_calls(&fake).into_iter().filter(|c| c.get(1).map(String::as_str) != Some("run")).collect::<Vec<_>>();
         // Not for text, nor for two pictures at once.
@@ -12210,7 +12218,7 @@ mod journeys {
         }
         let _reset = Reset;
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.settle();
         let right = |s: &mut Sim, name: &str| {
             let row = row_text(s, name);
@@ -12322,7 +12330,7 @@ mod journeys {
         }
         let _reset = Reset;
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.cmd(ToggleInspector);
         s.settle();
         let shown = |name: &str| crate::imgdec::load(&d.join(name), 64).map(|x| x.1);
@@ -12455,7 +12463,7 @@ mod journeys {
         look(&mut s, "crop docked below");
         assert!(inspector(&s).crop.is_some());
         s.shot("crop-light-bottom");
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.act("key Escape");
         assert!(inspector(&s).crop.is_none());
         assert!(!d.join("photo (cropped) (1).jpg").exists());
@@ -12549,7 +12557,7 @@ mod journeys {
         }
         let _reset = Reset;
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.settle();
         // A sound file: not offered as what it is already.
         select_names(&mut s, &["tone.mp3"]);
@@ -12662,7 +12670,7 @@ mod journeys {
             v
         };
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.settle();
         // Mochi: in the toolbar's ⋮ menu, not the right-click one.
         let open = |s: &mut Sim| {
@@ -12769,7 +12777,7 @@ mod journeys {
         }
         let _reset = Reset;
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.cmd(ToggleInspector);
         s.settle();
         let looks = |s: &mut Sim, what: &str| {
@@ -12858,7 +12866,7 @@ mod journeys {
         let home = root().join("home");
         crate::tests::timeline_fixture(&home);
         let mut s = Sim::new(&home, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.settle();
         // Mochi keeps no recent files: no Timeline, in the sidebar or the palette.
         assert!(sidebar_text(&s, "Timeline").is_none(), "no Timeline in the sidebar");
@@ -12930,7 +12938,7 @@ mod journeys {
         let _reset = Reset;
         let t = crate::drives::Tools::current().unwrap();
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.settle();
         select_names(&mut s, &["tone.mp3", "second.flac", "art.png"]);
         open_submenu(&mut s, "tone.mp3", "Edit Tags…");
@@ -12997,7 +13005,7 @@ mod journeys {
         let gdbus_log = || std::fs::read_to_string(d.join("gdbus.log")).unwrap_or_default();
         let home = fixture("format");
         let mut s = Sim::new(&home, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.cmd(Computer);
         wait_until(&mut s, "drives listed", 10, |s| s.tab().entries.iter().any(|e| e.name == "Photo Card"));
         s.settle();
@@ -13109,7 +13117,7 @@ mod journeys {
         let _reset = Reset;
         let shots = std::env::var_os("MAIA_SIM_SHOTS").is_some();
         let mut first = true;
-        for theme in [ThemeName::Midnight, ThemeName::Paper, ThemeName::Latte, ThemeName::Gruvbox] {
+        for theme in [ThemeName::Carbonfox, ThemeName::Paper, ThemeName::Latte, ThemeName::Gruvbox] {
             for (w, h) in [(1280.0, 800.0), (720.0, 480.0)] {
                 let tag = format!("{}-{w}", theme.label().to_lowercase().replace(' ', ""));
                 let mut s = Sim::new(&d, vec2(w, h));
@@ -13248,7 +13256,7 @@ mod journeys {
         std::fs::write(home.join("web/package.json"), "{}\n").unwrap();
         fake(&home.join("web/node_modules/pkg"), "ref: refs/heads/main\n", 0);
         let mut s = Sim::new(&home, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         // Visited: maia, then tools, the last.
         let id = s.app.active;
         for p in [maia.join("src"), tools.clone(), home.clone()] {
@@ -13942,7 +13950,7 @@ mod journeys {
         std::fs::write(d.join("notes.txt"), "words\n").unwrap();
         let a = spawn(Command::new("sleep").arg("120").current_dir(d.join("Photos")).stdin(Stdio::null()), &mut kids);
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         fn st(s: &Sim) -> &crate::holders::State {
             match &s.app.popup {
                 Popup::Holders(h) => h,
@@ -14084,7 +14092,7 @@ mod journeys {
         file("web/package.json", 2, false);
         file("web/node_modules/x/invoice-y.pdf", 10, false);
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         let rels = |s: &Sim| -> Vec<String> {
             let mut v: Vec<String> = s.tab().entries.iter().filter_map(|e| e.rel().map(|r| r.into_owned())).collect();
             v.sort();
@@ -14255,7 +14263,7 @@ mod journeys {
         crate::versions::FAKE.with(|f| *f.borrow_mut() = Some(table.clone()));
         let docs = file.parent().unwrap().to_path_buf();
         let mut s = Sim::new(&docs, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.idle(3);
         // Mochi: from the palette (it left the file's menu).
         let row = row_text(&s, "report.txt");
@@ -14276,7 +14284,7 @@ mod journeys {
         s.app.cfg.theme = crate::theme::ThemeName::Paper;
         look(&mut s, "previous versions, light");
         s.shot("versions-paper");
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         // The keys walk the list; each version shows under it.
         s.act("key ArrowDown");
         wait_until(&mut s, "the second version previewed", 10, |s| s.texts.iter().any(|(_, t)| t.trim() == "frist"));
@@ -14469,7 +14477,7 @@ mod journeys {
             std::fs::write(d.join(f), body).unwrap();
         }
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.idle(3);
         s.cmd(Cmd::ViewStack);
         s.act("key Down");
@@ -14506,7 +14514,7 @@ mod journeys {
         s.app.cfg.theme = crate::theme::ThemeName::Paper;
         look(&mut s, "stack, light");
         s.shot("stack-paper");
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         // Beside another panel, narrow.
         s.cmd(Cmd::SplitRight);
         s.idle(4);
@@ -14549,7 +14557,7 @@ mod journeys {
         let d = home.join("Disk");
         crate::tests::space_fixture(&d);
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.idle(3);
         let list = s.app.panels[&s.app.active].list_rect;
         s.act(&format!("click {:.0} {:.0} right", list.center().x, list.bottom() - 40.0));
@@ -14567,7 +14575,7 @@ mod journeys {
         s.app.cfg.theme = crate::theme::ThemeName::Paper;
         look(&mut s, "space used, light");
         s.shot("space-used-paper");
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         // Filling the window and back.
         s.act("key f");
         s.idle(30);
@@ -14684,7 +14692,7 @@ mod journeys {
             crate::freeup::note_in(&book, &top, used / 2 + used / 2 * (12 - k as u64) / 12, total, today - k);
         }
         let mut s = Sim::new(&home, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.idle(3);
         palette_run(&mut s, "Free Up Space");
         assert!(space(&s).showing_free, "opens on Free up");
@@ -14713,7 +14721,7 @@ mod journeys {
         s.app.cfg.theme = crate::theme::ThemeName::Paper;
         look(&mut s, "free up, light");
         s.shot("free-up-paper");
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         // A day of the chart pointed at.
         let chart = crate::ui::CONTROLS.with(|c| c.borrow().iter().find(|(_, _, w)| *w == "free chart").map(|(_, r, _)| *r)).unwrap_or_else(|| s.fail("no chart"));
         s.act(&format!("move {:.0} {:.0}", chart.right() - 3.0, chart.center().y));
@@ -14820,7 +14828,7 @@ mod journeys {
         s.act("key Escape");
         go(&mut s, &home);
         s.app.cfg.animations = false;
-        for (theme, name) in [(crate::theme::ThemeName::Midnight, "midnight"), (crate::theme::ThemeName::Latte, "latte"), (crate::theme::ThemeName::Gruvbox, "gruvbox")] {
+        for (theme, name) in [(crate::theme::ThemeName::Carbonfox, "midnight"), (crate::theme::ThemeName::Latte, "latte"), (crate::theme::ThemeName::Gruvbox, "gruvbox")] {
             s.app.cfg.theme = theme;
             palette_run(&mut s, "Free Up Space");
             wait_until(&mut s, "found in another theme", 20, |s| space(s).free_up.as_ref().is_some_and(|f| f.done && f.counting() == 0));
@@ -14853,7 +14861,7 @@ mod journeys {
         let trip = home.join("Pictures/Trip");
         png_file(&trip.join("panorama.png"), 2400, 1200, 7);
         let mut s = Sim::new(&trip, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.idle(3);
         let pic = |s: &Sim| viewer(s).current().map(|p| p.name.clone()).unwrap_or_default();
         select_path(&mut s, &trip.join("img03.png"));
@@ -15012,7 +15020,7 @@ mod journeys {
         }
         let _reset = Reset;
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.cmd(ToggleInspector);
         select_path(&mut s, &d.join("dance.gif"));
         wait_until(&mut s, "the GIF playing", 10, |s| inspector(s).anim_state().is_some());
@@ -15132,7 +15140,7 @@ mod journeys {
         }
         let home = fixture("shelf");
         let mut s = Sim::new(&home.join("Documents"), vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.idle(3);
         assert_eq!(s.app.shelf.shown_h, 0.0, "no strip while it is empty");
         select_path(&mut s, &home.join("Documents/notes.txt"));
@@ -15159,7 +15167,7 @@ mod journeys {
         s.app.cfg.theme = crate::theme::ThemeName::Paper;
         look(&mut s, "shelf, light");
         s.shot("shelf-paper");
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         // Copied into Empty, and undone.
         go(&mut s, &home.join("Empty"));
         click_control(&mut s, "shelf copy");
@@ -15441,7 +15449,7 @@ mod journeys {
         let v = crate::tour::NEWS_VERSION;
         let n = crate::tour::NEWS.len();
         s.idle(14);
-        for t in [&format!("Mochi {v}") as &str, v, "See what's new", "Skip", &format!("1 of {n}")] {
+        for t in ["What's new", v, "See what's new", "Skip", &format!("1 of {n}")] {
             assert!(some_text(&s, t), "{t:?} on What's New's first page");
         }
         look_welcome(&mut s, "news first page");
@@ -15465,12 +15473,11 @@ mod journeys {
         look_welcome(&mut s, "news film page");
         s.act("key ArrowRight");
         film_on(&mut s);
-        assert!(some_text(&s, "Twenty more themes") && some_text(&s, "Choose Theme"));
-        s.act("key ArrowRight");
+        assert!(some_text(&s, "Names in every script"));
         s.act("key ArrowRight");
         film_on(&mut s);
         assert!(some_text(&s, "Copy a path in one step") && some_text(&s, "Ctrl+Shift+C") && some_text(&s, "Copy As Path"), "the page, its keys as bound");
-        for _ in 4..n {
+        for _ in 3..n {
             s.act("key ArrowRight");
         }
         s.idle(14);
@@ -15551,7 +15558,7 @@ mod journeys {
         s.app.cfg.animations = true;
         // Every page, in a wide, a narrow and a short window, dark and light.
         let shots = std::env::var_os("MAIA_SIM_SHOTS").is_some();
-        for theme in [crate::theme::ThemeName::Graphite, crate::theme::ThemeName::Paper] {
+        for theme in [crate::theme::ThemeName::Carbonfox, crate::theme::ThemeName::Paper] {
             s.app.cfg.theme = theme;
             for (w, h) in [(1280.0, 800.0), (640.0, 480.0), (900.0, 420.0)] {
                 s.resize(w, h);
@@ -15576,7 +15583,7 @@ mod journeys {
             }
         }
         // Each step in a short and a narrow window, at a big font: nothing overlaps.
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         for (w, h, fs, sp) in [(900.0, 420.0, 16.5, 1.6), (520.0, 640.0, 16.5, 1.6), (1280.0, 800.0, 20.0, 2.0), (700.0, 460.0, 11.0, 0.7)] {
             s.resize(w, h);
             s.cmd(Welcome);
@@ -15802,7 +15809,7 @@ mod journeys {
     fn film_window(at: &Path, fonts: bool) -> Sim {
         let mut s = Sim::new(at, vec2(720.0, 450.0));
         s.ppp = FILM_PPP;
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.app.cfg.font_size = 15.0;
         s.app.cfg.inspector_font_size = 13.0;
         if fonts {
@@ -15981,30 +15988,6 @@ mod journeys {
             f.shot(&mut s, 2300, "↓ ↓");
             f.finish(&s);
             crate::drives::FAKE.with(|f| *f.borrow_mut() = Some(film_drives()));
-        }
-        if want("themes") {
-            let mut s = film_window(&docs, fonts);
-            let mut f = Film::new(&s, "themes");
-            for (i, (find, name)) in [("tokyo night moon", "Tokyo Night Moon"), ("pencil light", "Pencil Light")].into_iter().enumerate() {
-                s.act("key ctrl+shift+p");
-                s.act("text choose theme");
-                s.act("key Enter");
-                s.settle();
-                s.act(&format!("text {find}"));
-                wait_until(&mut s, "the theme found", 10, |s| some_text(s, name));
-                f.shot(&mut s, if i == 0 { 1300 } else { 1100 }, "");
-                // Worn, and back to the window in it.
-                s.act("key Enter");
-                wait_until(&mut s, "the theme worn", 10, |s| s.app.cfg.theme.label() == name);
-                for _ in 0..3 {
-                    if s.popup_open() {
-                        s.act("key Escape");
-                        s.settle();
-                    }
-                }
-                f.shot(&mut s, if i == 0 { 1600 } else { 1900 }, "Enter");
-            }
-            f.finish(&s);
         }
         if want("scripts") {
             // One word each: a name of several right-to-left words still runs left to right.
@@ -17060,7 +17043,7 @@ mod journeys {
         }
         let _reset = Reset;
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.idle(3);
         let pic = |s: &Sim| viewer(s).current().map(|p| p.name.clone()).unwrap_or_default();
         let dims = |name: &str| crate::imgdec::load(&d.join(name), 512).map(|x| x.1);
@@ -17830,7 +17813,7 @@ mod journeys {
         s.app.cfg.theme = crate::theme::ThemeName::Paper;
         look(&mut s, "a light theme");
         s.shot("columns-paper");
-        s.app.cfg.theme = crate::theme::ThemeName::Midnight;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         look(&mut s, "after the themes");
         // The views popup, from the toolbar's ⋮ menu: Columns marked under the zoom axis; a
         // stop leaves it, the Columns row goes back.
@@ -18181,7 +18164,7 @@ mod journeys {
         std::fs::create_dir_all(&dest).unwrap();
         std::fs::write(dest.join("taken.txt"), "already here").unwrap();
         let mut s = Sim::new(&home, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.idle(3);
         s.cmd(Transfers);
         assert!(s.app.toast.as_ref().is_some_and(|t| t.0 == "Nothing is being copied or moved"));
@@ -18498,7 +18481,7 @@ mod journeys {
         let proj = home.join("Code/maia");
         std::fs::write(proj.join("README"), format!("Maia\n\n{}", "A paragraph of the README that goes on for a while.\n\n".repeat(40))).unwrap();
         let mut s = Sim::new(&proj, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.idle(20);
         wait_until(&mut s, "the card", 10, |_s| controls_named("readme edge").len() == 1);
         s.idle(20);
@@ -18665,7 +18648,7 @@ mod journeys {
             (String::from_utf8_lossy(&b[..at]).into_owned(), b[at..].to_vec())
         };
         let mut s = Sim::new(&docs, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.idle(3);
         // A folder alone, without bsdtar to zip it, can't go.
         select_name(&mut s, "Taxes");
@@ -18776,7 +18759,7 @@ mod journeys {
             assert_eq!(crate::timefmt::local_day(t), d, "{}", p.display());
         }
         let mut s = Sim::new(&home.join("Documents"), vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.idle(3);
         s.act("key shift+F3");
         assert!(s.app.toast.as_ref().is_some_and(|t| t.0 == "No pictures here"));
@@ -18846,7 +18829,7 @@ mod journeys {
         }
         assert!(mark("archive.zip", "user.xdg.referrer.url", "https://github.com/someone/thing/releases"));
         let mut s = Sim::new(&dl, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.idle(3);
         s.cmd(GroupOrigin);
         // A group's header: its name, then its count.
@@ -18900,7 +18883,7 @@ mod journeys {
         let code = home.join("Code");
         std::fs::write(code.join("maia/src/extra.py"), "# a tool\nprint('x')\nprint('y')\n").unwrap();
         let mut s = Sim::new(&code, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.idle(3);
         select_name(&mut s, "maia");
         s.cmd(ToggleInspector);
@@ -18950,7 +18933,7 @@ mod journeys {
         let sizes = [("Films", 1_000_000u64), ("Photos", 1_500_000), ("Music", 600_000), ("Mail", 2_200_000), ("notes.txt", 90_000)].iter().map(|(n, s)| (n.to_string(), *s)).collect();
         crate::grew::note_in(&crate::grew::book_path(), crate::grew::Reading { day: today - 3, at, dir: d.clone(), sizes });
         let mut s = Sim::new(&d, vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.idle(3);
         s.cmd(SpaceUsed);
         wait_until(&mut s, "counted", 20, |s| !space(s).counting() && space(s).before.is_some());
@@ -19184,7 +19167,7 @@ mod journeys {
         s.shot("github-narrow");
         s.resize(1280.0, 800.0);
         // A light theme and the owner's look.
-        s.app.cfg.theme = crate::theme::ThemeName::MinLight;
+        s.app.cfg.theme = crate::theme::ThemeName::Paper;
         s.app.cfg.font_size = 16.5;
         s.app.cfg.spacing = 1.6;
         s.idle(3);
@@ -19512,25 +19495,67 @@ mod journeys {
     /// Choosing a theme: hovering a card shows it on the window a frame later (the frame
     /// between is the old one, kept for the wash), and every theme draws cleanly.
     #[test]
+    fn a_macs_window_buttons_have_their_corner() {
+        if !sandboxed() {
+            return;
+        }
+        let home = fixture("as-mac");
+        crate::ui::AS_MAC.set(true);
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::ui::AS_MAC.set(false);
+            }
+        }
+        let _reset = Reset;
+        for size in [vec2(1280.0, 800.0), vec2(520.0, 400.0)] {
+            let mut s = Sim::new(&home.join("Documents"), size);
+            for sidebar in [true, false] {
+                s.app.sidebar = sidebar;
+                s.settle();
+                let all = crate::ui::CONTROLS.with(|c| c.borrow().clone());
+                // The system draws its three there: nothing of Mochi's is under or right beside them.
+                let corner = Rect::from_min_max(pos2(0.0, 0.0), pos2(82.0, crate::ui::TITLE_H - 1.0));
+                for (_, r, what) in &all {
+                    assert!(!r.intersects(corner), "{what} at {r:?} is in the corner (sidebar {sidebar}, {size:?})");
+                }
+                assert!(controls_named("window button").is_empty(), "none of its own");
+                let menu = controls_named("main menu button");
+                let tabs = controls_named("tab list");
+                assert_eq!((menu.len(), tabs.len()), (1, 1), "one menu button");
+                assert!(menu[0].left() >= tabs[0].right() && menu[0].right() <= size.x && size.x - menu[0].right() < 32.0, "at the right end: {:?}", menu[0]);
+                s.act(&format!("click {:.0} {:.0}", menu[0].center().x, menu[0].center().y));
+                s.idle(3);
+                assert!(matches!(s.app.popup, Popup::MainMenu));
+                let options = s.text_rect("Options");
+                assert!(options.left() > size.x - 300.0 && options.right() < size.x, "the menu opens under it");
+                look(&mut s, "as on a Mac");
+                s.act("key Escape");
+                s.settle();
+            }
+        }
+    }
+
+    #[test]
     fn themes_wash_in_and_all_read_cleanly() {
         if !sandboxed() {
             return;
         }
         let home = fixture("themes-all");
         let mut s = Sim::new(&home.join("Documents"), vec2(1280.0, 800.0));
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         s.idle(3);
         s.cmd(ChooseTheme);
         s.idle(5);
-        let card = s.text_rect("Lagoon");
+        let card = s.text_rect("Solarized Dark");
         s.act(&format!("move {:.0} {:.0}", card.center().x, card.center().y));
         s.idle(3);
-        assert_eq!(s.app.pal.bg, crate::theme::palette(crate::theme::ThemeName::Lagoon).bg, "the hovered theme on the window");
+        assert_eq!(s.app.pal.bg, crate::theme::palette(crate::theme::ThemeName::SolarizedDark).bg, "the hovered theme on the window");
         // Escape goes back to Options, a second one closes it.
         s.act("key Escape");
         s.act("key Escape");
         wait_until(&mut s, "the picker closed", 5, |s| !s.popup_open());
-        assert_eq!(s.app.pal.bg, crate::theme::palette(crate::theme::ThemeName::Graphite).bg, "only hovered: the chosen theme back");
+        assert_eq!(s.app.pal.bg, crate::theme::palette(crate::theme::ThemeName::Carbonfox).bg, "only hovered: the chosen theme back");
         for t in crate::theme::ThemeName::ALL {
             s.app.cfg.theme = t;
             s.idle(3);
@@ -19538,7 +19563,7 @@ mod journeys {
             s.idle(1);
             s.check_overlap = false;
         }
-        s.app.cfg.theme = crate::theme::ThemeName::Graphite;
+        s.app.cfg.theme = crate::theme::ThemeName::Carbonfox;
         settles_idle(&mut s, "themes");
         report("themes", &s);
     }
@@ -19780,10 +19805,10 @@ mod journeys {
         let dir = home.join("Documents");
         std::fs::write(dir.join("main.rs"), "// a comment\nfn main() {\n    let x: u32 = 42;\n    println!(\"{x}\");\n}\n").unwrap();
         let mut s = Sim::new(&dir, vec2(1280.0, 800.0));
-        for t in [crate::theme::ThemeName::HighContrastDark, crate::theme::ThemeName::HighContrastLight] {
+        for t in [crate::theme::ThemeName::HighContrastDark] {
             s.app.cfg.theme = t;
             s.settle();
-            let tag = if t == crate::theme::ThemeName::HighContrastDark { "dark" } else { "light" };
+            let tag = "dark";
             {
                 let tb = s.tab_mut();
                 let n = tb.entries.len().min(2) as u32;

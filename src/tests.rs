@@ -2425,6 +2425,8 @@ fn checksums_match_known_values_and_pasted_formats() {
     assert_eq!(clean(&format!("  {}  ", sha.to_uppercase())), sha);
     assert_eq!(clean(&format!("{sha}  ubuntu.iso")), sha);
     assert_eq!(clean(&format!("SHA256 (ubuntu.iso) = {sha}")), sha);
+    assert_eq!(clean(&format!("sha256:{sha}")), sha);
+    assert_eq!(clean(&format!("SHA-256: {}  ubuntu.iso", sha.to_uppercase())), sha);
     assert_eq!(clean("ba7816bf 8f01cfea 414140de 5dae2223 b00361a3 96177a9c b410ff61 f20015ad"), sha);
     assert_eq!(Algo::for_hex(&clean("not a checksum")), None);
     assert_eq!(Algo::for_hex("xyz7816bf8f01cfea414140de5dae2223"), None);
@@ -3158,7 +3160,7 @@ fn git_author_colour_is_stable() {
     assert_eq!((a, author_hue("grace@example.invalid", ""), author_hue("linus@example.invalid", "")), (8, 0, 9));
     let hues: HashSet<usize> = (0..40).map(|i| author_hue(&format!("dev{i}@example.invalid"), "")).collect();
     assert!(hues.len() >= 6, "authors spread over the colours: {hues:?}");
-    let (dark, light) = (crate::theme::palette(crate::theme::ThemeName::Midnight), crate::theme::palette(crate::theme::ThemeName::Paper));
+    let (dark, light) = (crate::theme::palette(crate::theme::ThemeName::Carbonfox), crate::theme::palette(crate::theme::ThemeName::Paper));
     assert_eq!(author_color(&dark, "ada@example.invalid", ""), author_color(&dark, "ADA@example.invalid", ""));
     assert_ne!(author_color(&dark, "ada@example.invalid", ""), author_color(&light, "ada@example.invalid", ""), "toned to the theme");
     assert_eq!(initials("Ada Lovelace"), "AL");
@@ -3705,7 +3707,7 @@ fn themes_and_their_code_colours_are_readable() {
             }
         }
     }
-    assert_eq!(palette(ThemeName::TokyoNight).syntax, Syntax::of(ThemeName::TokyoNight));
+    assert_eq!(palette(ThemeName::SolarizedDark).syntax, Syntax::of(ThemeName::SolarizedDark));
     assert_ne!(Syntax::of(ThemeName::Gruvbox), Syntax::of(ThemeName::Mocha), "each its own");
 }
 
@@ -10148,12 +10150,12 @@ fn theme_follows_the_desktop_and_comes_back() {
     app.follow_system(true);
     assert_eq!(app.cfg.theme, ThemeName::Nord, "already dark");
     app.follow_system(false);
-    assert_eq!(app.cfg.theme, ThemeName::Paper);
-    app.cfg.theme = ThemeName::Latte;
+    assert_eq!(app.cfg.theme, ThemeName::Latte);
+    app.cfg.theme = ThemeName::Paper;
     app.follow_system(true);
     assert_eq!(app.cfg.theme, ThemeName::Nord, "back to the dark theme left");
     app.follow_system(false);
-    assert_eq!(app.cfg.theme, ThemeName::Latte, "and to the light one");
+    assert_eq!(app.cfg.theme, ThemeName::Paper, "and to the light one");
 }
 
 #[test]
@@ -14693,14 +14695,16 @@ fn short_kinds_and_sorting_by_them() {
     assert_eq!(kinds, ["Folder", "Markdown", "PDF", "PNG image", "Spreadsheet", "Text"], "{order:?}");
 }
 
-/// The high-contrast pair: text and borders at full strength, everything that is read at
+/// High contrast: text and borders at full strength, everything that is read at
 /// 7:1 or more against where it sits, the selection's text readable on it.
 #[test]
-fn high_contrast_themes_reach_seven_to_one() {
+fn high_contrast_reaches_seven_to_one() {
     use crate::theme::{ThemeName, palette};
-    assert!(ThemeName::ALL.contains(&ThemeName::HighContrastDark) && ThemeName::ALL.contains(&ThemeName::HighContrastLight));
-    for (t, ink) in [(ThemeName::HighContrastDark, egui::Color32::WHITE), (ThemeName::HighContrastLight, egui::Color32::BLACK)] {
-        let p = palette(t);
+    assert!(ThemeName::ALL.contains(&ThemeName::HighContrastDark));
+    // In every accent, not only its own.
+    for i in 0..=crate::mochi::OWN {
+        let (t, ink) = (ThemeName::HighContrastDark, egui::Color32::WHITE);
+        let p = crate::theme::palette_in(t, i);
         assert!(p.strong, "{t:?}: a thick cursor ring");
         assert_eq!((p.text, p.border), (ink, ink), "{t:?}: text and borders at full strength");
         for (what, c) in [("dim text", p.text_dim), ("danger", p.danger), ("warning", p.warn), ("accent", p.accent), ("keyword", p.syntax.keyword), ("type", p.syntax.kind), ("string", p.syntax.string), ("comment", p.syntax.comment), ("number", p.syntax.number), ("function", p.syntax.function), ("property", p.syntax.property), ("meta", p.syntax.meta)] {
@@ -14713,7 +14717,7 @@ fn high_contrast_themes_reach_seven_to_one() {
         assert!(contrast(p.on_accent(), p.accent) >= 4.5, "{t:?}: text on a main button");
     }
     assert_eq!(palette(ThemeName::HighContrastDark).on_sel(), egui::Color32::BLACK, "black on the yellow");
-    assert!(!palette(ThemeName::Midnight).strong);
+    assert!(!palette(ThemeName::Carbonfox).strong);
 }
 
 /// Which package holds a missing tool, by the family /etc/os-release names.
@@ -14840,7 +14844,7 @@ fn drive_meter_thresholds() {
 fn search_row_glyph_on_the_letters_middle() {
     for size in [13.0f32, 15.0, 16.5, 20.0] {
         for typed in ["", "Hunt"] {
-            let pal = crate::theme::palette(crate::theme::ThemeName::Midnight);
+            let pal = crate::theme::palette(crate::theme::ThemeName::Carbonfox);
             let mut text = typed.to_string();
             let (_, shapes) = in_a_frame(|ui| crate::ui::search_row(ui, &mut text, "Hunt", egui::FontId::proportional(size), crate::theme::Glyph::Search, 14.0, false, &pal));
             let mut glyph = None;
@@ -15056,4 +15060,156 @@ fn visual_order_text_shows_as_reading_order_text_does() {
         assert_eq!(joined(&as_sent), visual(line), "{line}");
     }
     assert_eq!(joined("plain text"), "plain text");
+}
+
+/// Mochi: a name that isn't UTF-8 lands under its own bytes, also when it is numbered, and
+/// one near the longest a folder takes can be replaced.
+#[cfg(target_os = "linux")]
+#[test]
+fn copies_keep_odd_and_long_names() {
+    use std::os::unix::ffi::OsStrExt;
+    let ctx = egui::Context::default();
+    let d = tmpdir("oddnames");
+    let (src, dst) = (d.join("src"), d.join("dst"));
+    let odd = std::ffi::OsStr::from_bytes(b"caf\xe9.txt");
+    touch(&src.join(odd), "one");
+    std::fs::create_dir_all(&dst).unwrap();
+    for want in [&b"caf\xe9.txt"[..], b"caf\xe9 (1).txt"] {
+        let j = ops::spawn(1, OpKind::Copy { srcs: vec![src.join(odd)], dest: dst.clone(), decide: HashMap::from([(src.join(odd), Conflict::KeepBoth)]) }, ctx.clone());
+        wait_job(&j);
+        assert!(j.progress.lock().unwrap().errors.is_empty());
+        assert!(dst.join(std::ffi::OsStr::from_bytes(want)).is_file(), "{:?}", std::ffi::OsStr::from_bytes(want));
+    }
+    let long = "é".repeat(125);
+    touch(&src.join(&long), "new");
+    touch(&dst.join(&long), "old");
+    let j = ops::spawn(2, OpKind::Copy { srcs: vec![src.join(&long)], dest: dst.clone(), decide: HashMap::from([(src.join(&long), Conflict::Overwrite)]) }, ctx.clone());
+    wait_job(&j);
+    assert_eq!(j.progress.lock().unwrap().errors, Vec::<String>::new());
+    assert_eq!(std::fs::read_to_string(dst.join(&long)).unwrap(), "new");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Mochi: a project that is its own Python environment is no environment to throw away.
+#[test]
+fn a_project_is_not_a_python_environment() {
+    let d = tmpdir("envproject");
+    for f in ["own/pyvenv.cfg", "own/bin/python", "own/app.py", "src/pyvenv.cfg", "src/lib/x", "src/src/main.py", "real/env/pyvenv.cfg", "real/env/Lib/x", "real/env/bin/python", "tagged/CACHEDIR.TAG", "tagged/.git/HEAD"] {
+        touch(&d.join(f), "x");
+    }
+    let mut found = vec![];
+    crate::buildclean::walk(&d, &std::sync::atomic::AtomicBool::new(false), &mut |f| found.push(f.path));
+    assert_eq!(found, [d.join("real/env")]);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Mochi: Undo leaves a file somebody worked on after it was made, and says which.
+#[test]
+fn undo_leaves_what_was_worked_on() {
+    let d = tmpdir("workedon");
+    let made = std::time::SystemTime::now() - Duration::from_secs(60);
+    let at = |f: &str, ago: u64| {
+        touch(&d.join(f), "x");
+        std::fs::File::options().write(true).open(d.join(f)).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(ago)).unwrap();
+        d.join(f)
+    };
+    let (old, edited, close) = (at("old.txt", 9000), at("edited.txt", 10), at("close.txt", 59));
+    let future = at("future.txt", 0);
+    std::fs::File::options().write(true).open(&future).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(86_400)).unwrap();
+    at("folder/in.txt", 10);
+    let mut kept = vec![];
+    let all = [old.clone(), edited.clone(), close.clone(), future.clone(), d.join("folder")];
+    assert_eq!(crate::redo::untouched(&all, Some(made), &mut kept), [old, close, future, d.join("folder")]);
+    assert_eq!(kept, [edited]);
+    let mut none = vec![];
+    assert_eq!(crate::redo::untouched(&all, None, &mut none).len(), 5, "no time known: as before");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Mochi: a press held still is no drag, however long; one that moves is, once a press.
+#[test]
+fn files_are_picked_up_by_moving_only() {
+    let ctx = egui::Context::default();
+    let mut t = 0.0;
+    let mut frame = |events: Vec<egui::Event>, dt: f64| {
+        t += dt;
+        let mut got = None;
+        let input = egui::RawInput { time: Some(t), events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 200.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| {
+            let r = ui.interact(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(100.0, 100.0)), egui::Id::unique("row"), egui::Sense::click_and_drag());
+            got = crate::listing::picked_up(&r);
+        });
+        out.textures_delta.clear();
+        got
+    };
+    let at = |x: f32| egui::pos2(20.0 + x, 20.0);
+    let press = |x: f32, pressed: bool| egui::Event::PointerButton { pos: at(x), button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    frame(vec![egui::Event::PointerMoved(at(0.0))], 0.1);
+    frame(vec![], 0.1);
+    assert_eq!(frame(vec![press(0.0, true)], 0.1), None);
+    assert_eq!(frame(vec![], 2.0), None, "held for two seconds");
+    assert_eq!(frame(vec![egui::Event::PointerMoved(at(3.0))], 0.1), None, "a hand's shake");
+    assert_eq!(frame(vec![egui::Event::PointerMoved(at(30.0))], 0.1), Some(false));
+    assert_eq!(frame(vec![egui::Event::PointerMoved(at(50.0))], 0.1), None, "once for a press");
+    frame(vec![press(50.0, false)], 0.1);
+    frame(vec![press(50.0, true)], 1.0);
+    assert_eq!(frame(vec![egui::Event::PointerMoved(at(10.0))], 0.1), Some(false), "and again for the next");
+}
+
+/// Mochi: fifteen themes and every accent in each: the accent is told from the surfaces, the
+/// words on it and on what is picked are read, and no two themes of a kind look the same.
+#[test]
+fn every_accent_reads_in_every_theme() {
+    use crate::theme::{ThemeName, palette_in};
+    let mut bad = vec![];
+    for t in ThemeName::ALL {
+        for i in 0..=crate::mochi::OWN {
+            let p = palette_in(t, i);
+            let name = crate::mochi::ACCENTS.get(i).unwrap_or(&"its own");
+            for (what, a, b, least) in [
+                ("the accent on a panel", p.accent, p.panel, 3.0),
+                ("the accent on the backdrop", p.accent, p.bg, 3.0),
+                ("words on the accent", p.on_accent(), p.accent, 4.0),
+                ("words on what is picked", p.on_sel(), p.selected, 4.5),
+                ("a name on the keyboard's row", if p.strong { p.on_sel() } else { p.text }, p.cursor, 4.5),
+                ("dim words on what is picked", p.on_sel_dim(), p.selected, 4.5),
+                ("dim words on the keyboard's row", p.on_sel_dim(), if p.strong { p.selected } else { p.cursor }, 4.5),
+                ("words on the sidebar", p.text, p.sidebar, 4.5),
+            ] {
+                let c = contrast(a, b);
+                if c < least {
+                    bad.push(format!("{} with {name}: {what} {c:.2}", t.label()));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    for (i, a) in ThemeName::ALL.iter().enumerate() {
+        for b in &ThemeName::ALL[i + 1..] {
+            let (p, q) = (palette_in(*a, 0), palette_in(*b, 0));
+            assert!((p.bg, p.panel) != (q.bg, q.panel) || p.dark != q.dark, "{a:?} and {b:?}");
+        }
+    }
+}
+
+/// Mochi: settings from before the fifteen: a theme that went is the one most like it, an
+/// accent chosen for Catppuccin stays, and no other theme takes one it was never given.
+#[test]
+fn older_themes_and_accents_carry_over() {
+    use crate::config::{CONFIG_VERSION, Config, migrate};
+    use crate::theme::ThemeName;
+    let read = |json: &str| {
+        let mut c: Config = serde_json::from_str(json).unwrap();
+        migrate(&mut c);
+        assert_eq!(c.version, CONFIG_VERSION);
+        (c.theme, c.accent)
+    };
+    let own = || "Theme".to_string();
+    assert_eq!(read(r#"{"version":2,"theme":"Mocha","accent":"Green"}"#), (ThemeName::Mocha, "Green".into()));
+    assert_eq!(read(r#"{"version":2,"theme":"CatppuccinFrappe","accent":"Blue"}"#), (ThemeName::Mocha, "Blue".into()));
+    assert_eq!(read(r#"{"version":3,"theme":"Mocha","accent":"Mauve"}"#), (ThemeName::Mocha, own()));
+    assert_eq!(read(r#"{"version":2,"theme":"Dracula","accent":"Green"}"#), (ThemeName::Nord, own()));
+    assert_eq!(read(r#"{"version":2,"theme":"HighContrastLight","accent":"Mauve"}"#), (ThemeName::Paper, own()));
+    assert_eq!(read(r#"{"version":2,"theme":"Light"}"#), (ThemeName::Paper, own()));
+    assert_eq!(read(r#"{"version":4,"theme":"Nord","accent":"Mauve"}"#), (ThemeName::Nord, "Mauve".into()), "chosen since: kept");
 }

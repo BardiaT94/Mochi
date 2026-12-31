@@ -43,6 +43,7 @@ mod convert;
 mod devtools;
 mod dither;
 mod doctext;
+mod docview;
 mod glow;
 mod drives;
 mod dupes;
@@ -184,6 +185,9 @@ mod winfonts;
 #[cfg(windows)]
 #[path = "win/ziptool.rs"]
 mod ziptool;
+#[cfg(target_os = "macos")]
+#[path = "mac/lights.rs"]
+mod lights;
 #[cfg_attr(windows, path = "win/wlclip.rs")]
 #[cfg_attr(target_os = "macos", path = "mac/wlclip.rs")]
 mod wlclip;
@@ -231,9 +235,11 @@ fn main() {
     // Mochi: reading one document's words for the contents search (doctext.rs).
     {
         let mut a = std::env::args_os().skip(1);
-        if a.next().as_deref() == Some(std::ffi::OsStr::new("--doc-text")) {
-            let p = a.next().map(PathBuf::from).unwrap_or_default();
-            std::process::exit(doctext::main(&p));
+        let first = a.next();
+        for (arg, run) in [("--doc-text", doctext::main as fn(&std::path::Path) -> i32), ("--doc-preview", docview::main)] {
+            if first.as_deref() == Some(std::ffi::OsStr::new(arg)) {
+                std::process::exit(run(&a.next().map(PathBuf::from).unwrap_or_default()));
+            }
         }
     }
     // Windows: Mochi run as its own bsdtar or bsdcat by the archive code (win/ziptool.rs).

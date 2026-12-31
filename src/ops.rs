@@ -381,7 +381,7 @@ fn run(kind: &OpKind, p: &Mutex<Progress>, cancel: &Gate, ctx: &egui::Context) {
                 }
                 // Over something: written beside it and swapped in once whole.
                 let over = fs::symlink_metadata(d).is_ok();
-                let to = if over { unique_dest(d.parent().unwrap_or(d), &format!(".{}.maia-part", name_of(d))) } else { d.clone() };
+                let to = if over { unique_dest(d.parent().unwrap_or(d), part_name(d.file_name().unwrap_or_default())) } else { d.clone() };
                 match checked(cancel, p, &to, copy_tree(s, &to, p, cancel, ctx, false, Label::Fresh)).and_then(|_| if over { swap_in(&to, d) } else { Ok(()) }) {
                     Ok(()) => {
                         let mut g = p.lock().unwrap();
@@ -818,7 +818,7 @@ fn extract(archive: &Path, members: &[PathBuf], dest: &Path, p: &Mutex<Progress>
     }
     for m in &members {
         let from = stage.join(m);
-        let to = unique_dest(&dest, &name_of(m));
+        let to = unique_dest(&dest, m.file_name().unwrap_or_default());
         match fs::rename(&from, &to) {
             Ok(()) => p.lock().unwrap_or_else(|e| e.into_inner()).produced.push((archive.join(m), to)),
             Err(e) => fail(format!("{}: {e}", m.display())),
@@ -826,6 +826,19 @@ fn extract(archive: &Path, members: &[PathBuf], dest: &Path, p: &Mutex<Progress>
         p.lock().unwrap_or_else(|e| e.into_inner()).done_items += 1;
     }
     let _ = fs::remove_dir_all(&stage);
+}
+
+/// Mochi: the hidden name a replacement is written under, short enough for any folder
+/// however long the name it stands in for.
+fn part_name(name: &std::ffi::OsStr) -> String {
+    let mut s = String::from(".");
+    for c in name.to_string_lossy().chars() {
+        if s.len() + c.len_utf8() > 200 {
+            break;
+        }
+        s.push(c);
+    }
+    s + ".maia-part"
 }
 
 fn name_of(p: &Path) -> String {
@@ -848,9 +861,10 @@ impl Dest {
 }
 
 fn resolve_dest(src: &Path, dest_dir: &Path, conflict: &Conflict, p: &Mutex<Progress>) -> Option<Dest> {
+    // Mochi: the name's own bytes, not its text: one that isn't UTF-8 stays as it is.
     let name = match conflict {
-        Conflict::Rename(n) => n.clone(),
-        _ => name_of(src),
+        Conflict::Rename(n) => std::ffi::OsString::from(n),
+        _ => src.file_name().unwrap_or_default().to_os_string(),
     };
     let target = dest_dir.join(&name);
     let exists = fs::symlink_metadata(&target).is_ok();
@@ -871,7 +885,7 @@ fn resolve_dest(src: &Path, dest_dir: &Path, conflict: &Conflict, p: &Mutex<Prog
             None
         }
         Conflict::Merge if target.is_dir() && src.is_dir() => Some(Dest { to: target, replace: None }),
-        Conflict::Merge | Conflict::Overwrite | Conflict::Newer => Some(Dest { to: unique_dest(dest_dir, &format!(".{name}.maia-part")), replace: Some(target) }),
+        Conflict::Merge | Conflict::Overwrite | Conflict::Newer => Some(Dest { to: unique_dest(dest_dir, part_name(&name)), replace: Some(target) }),
     }
 }
 
@@ -1066,7 +1080,7 @@ fn copy_tree(
                     // the trash and gives the copy its name. Never renamed straight over it:
                     // the read-back check only comes once the whole job is copied, and a copy
                     // it rejects then must still leave the old file somewhere to get back.
-                    let part = unique_dest(dst, &format!(".{}.maia-part", de.file_name().to_string_lossy()));
+                    let part = unique_dest(dst, part_name(&de.file_name()));
                     let made = copy_tree(&de.path(), &part, p, cancel, ctx, false, label);
                     if let Err(e) = made.and_then(|_| swap_in(&part, &child)) {
                         let _ = remove_tree(&part);
@@ -1090,7 +1104,12 @@ fn copy_tree(
         p.lock().unwrap().current = name_of(src);
         let r = fs::File::open(src)?;
         let w = fs::File::create(dst)?;
-        match copy_data(&r, &w, m.len(), p, cancel, ctx) {
+        let copied = match copy_data(&r, &w, m.len(), p, cancel, ctx) {
+            // /sys says 4096 bytes for a file of five: all there is was read.
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof && crate::fsx::is_virtual_fs(src) => Ok(None),
+            c => c,
+        };
+        match copied {
             Ok(h) => {
                 #[cfg(test)]
                 spoil(&w, src);
@@ -1190,6 +1209,7 @@ fn copy_data(r: &fs::File, w: &fs::File, len: u64, p: &Mutex<Progress>, cancel: 
             // Mochi: what is still only in memory counts towards the next flush.
             #[cfg(unix)]
             settle_tail(wf, done - flushed);
+            ended_whole(r, done)?;
             return Ok(hash.map(|h| h.finish()));
         }
         done += n as u64;
@@ -1211,6 +1231,17 @@ fn copy_data(r: &fs::File, w: &fs::File, len: u64, p: &Mutex<Progress>, cancel: 
         }
         step(n as u64);
     }
+}
+
+/// Mochi: a file that ends before the length it still claims was not read whole (a failing
+/// disk, a share that dropped): an error, so a move keeps its original. One that really got
+/// shorter while it was read says so in its length now.
+fn ended_whole(r: &fs::File, done: u64) -> std::io::Result<()> {
+    let len = r.metadata()?.len();
+    if done < len {
+        return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("only {} of {} could be read", crate::fsx::fmt_size(done), crate::fsx::fmt_size(len))));
+    }
+    Ok(())
 }
 
 /// Mochi: how far ahead of the drive a copy may write (see `copy_data`).
@@ -1682,4 +1713,17 @@ fn split_parts(out: &Path, size: u64, cancel: &Gate) -> Result<Vec<PathBuf>, Str
     }
     let _ = std::fs::remove_file(out);
     Ok(made)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_file_that_ends_early_is_no_whole_copy() {
+        let p = std::env::temp_dir().join(format!("mochi-early-{}", std::process::id()));
+        std::fs::write(&p, [7u8; 100]).unwrap();
+        let f = std::fs::File::open(&p).unwrap();
+        assert!(super::ended_whole(&f, 100).is_ok() && super::ended_whole(&f, 120).is_ok(), "all of it, or more that came meanwhile");
+        assert_eq!(super::ended_whole(&f, 40).unwrap_err().kind(), std::io::ErrorKind::UnexpectedEof);
+        let _ = std::fs::remove_file(&p);
+    }
 }

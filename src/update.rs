@@ -175,7 +175,7 @@ pub fn version(v: &str) -> Option<(u64, u64, u64)> {
 
 /// The version releases are compared with: Mochi's own (Maia's in tests, whose releases
 /// they fake).
-fn current() -> &'static str {
+pub(crate) fn current() -> &'static str {
     if cfg!(test) { env!("CARGO_PKG_VERSION") } else { crate::mochi::version() }
 }
 

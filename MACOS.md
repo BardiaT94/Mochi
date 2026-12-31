@@ -72,7 +72,7 @@ the app for 15 seconds and takes a screenshot. `mac-tests.txt`, `mac-run.txt` an
 
 | Feature | macOS behaviour |
 | :--- | :--- |
-| Window | The system's frame: traffic-light buttons at the top left (Mochi leaves `ui::MAC_LIGHTS`, 70 points, free in the sidebar header or title bar), see-through title bar with Mochi's own drawn under it, the system's resizing and shadow. No window buttons of Mochi's own |
+| Window | The system's frame: traffic-light buttons at the top left, set in the middle of Mochi's 48-point top bar (`src/mac/lights.rs`, asked with each picture as the system puts them back); Mochi leaves `ui::MAC_LIGHTS`, 86 points, free there and has its menu button (≡) at the right end instead (`ui::system_buttons`; try the layout on Linux with a testkit build and `MAIA_AS_MAC=1`), see-through title bar with Mochi's own drawn under it, the system's resizing and shadow. No window buttons of Mochi's own |
 | Drawing | OpenGL 4.1 core through CGL (glutin picks it) |
 | Fonts | Exo 2 and Hurmit Nerd Font Mono built in, as on Windows; Persian in Digi Hamishe when installed, else the built-in Vazirmatn; the terminal in Vazuntu Mono (installed or built in); Apple Symbols, PingFang and the system's script fonts behind them |
 | Text size | 14 points by default, as on Windows |

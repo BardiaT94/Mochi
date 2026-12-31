@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::theme::ThemeName;
 
-/// Windows: 3, for its larger default text (see `migrate`).
-pub const CONFIG_VERSION: u32 = if cfg!(windows) { 3 } else { 2 };
+/// 3 was Windows' larger default text, 4 the accent for every theme (see `migrate`).
+pub const CONFIG_VERSION: u32 = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 /// Kind of storage a folder lives on (decides folder-size scanning and thumbnails).
@@ -105,6 +105,10 @@ pub enum Startup {
     LastSession,
     Home,
     Layout(String),
+    /// Mochi: the drives.
+    Computer,
+    /// Mochi: always this folder.
+    Folder(PathBuf),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -152,7 +156,7 @@ pub struct Config {
     pub version: u32,
     // Appearance
     pub theme: ThemeName,
-    /// Mochi: the Catppuccin accent ("Mauve", "Blue", …).
+    /// Mochi: the accent ("Mauve", "Blue", …), or "Theme" for the theme's own.
     pub accent: String,
     /// Mochi: the preview's share of its panel, as last dragged.
     pub preview_ratio: f32,
@@ -791,6 +795,11 @@ pub fn migrate(cfg: &mut Config) {
     #[cfg(windows)]
     if cfg.version < 3 && cfg.font_size == 12.0 && cfg.inspector_font_size == 12.5 {
         (cfg.font_size, cfg.inspector_font_size) = (default_font_size(), default_font_size() + 0.5);
+    }
+    // Mochi: before 4 the accent was Catppuccin's alone, so in another theme it was never
+    // chosen for it; and Mauve, the default then, is Catppuccin's own.
+    if cfg.version < 4 && (!crate::mochi::is_catppuccin(cfg.theme) || cfg.accent.eq_ignore_ascii_case("Mauve")) {
+        cfg.accent = crate::mochi::DEFAULT_ACCENT.into();
     }
     cfg.version = cfg.version.max(CONFIG_VERSION);
 }

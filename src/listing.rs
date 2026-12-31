@@ -491,9 +491,13 @@ fn name_colour(pal: &theme::Palette, selected: bool) -> Color32 {
 }
 
 fn sel_colors(pal: &theme::Palette, selected: bool) -> (Color32, Color32, Color32) {
-    // A picked row is lifted, not filled: its text keeps the theme's own colours, except
-    // on a high-contrast theme's saturated selection.
-    if selected && pal.strong { (pal.on_sel_dim(), pal.on_sel(), pal.on_sel()) } else { (pal.text_dim, pal.accent, Color32::TRANSPARENT) }
+    // A picked row is tinted, not filled: its name keeps the theme's own colour, except on a
+    // high-contrast theme's saturated selection; the dim words come forward to be read.
+    match (selected, pal.strong) {
+        (true, true) => (pal.on_sel_dim(), pal.on_sel(), pal.on_sel()),
+        (true, false) => (pal.on_sel_dim(), pal.accent, Color32::TRANSPARENT),
+        _ => (pal.text_dim, pal.accent, Color32::TRANSPARENT),
+    }
 }
 
 /// After a row's name: its colour dots, then its other tags in small dim text. Returns
@@ -805,7 +809,8 @@ pub(crate) fn handle_item(ui: &Ui, resp: &Response, idx: u32, t: &mut Tab, env: 
     if resp.clicked() {
         LAST.store(this, std::sync::atomic::Ordering::Relaxed);
     }
-    if double && !env.cfg.single_click {
+    // Mochi: a file still opens with two clicks where one click opens only folders.
+    if double && (!env.cfg.single_click || env.cfg.single_click_folders_only && !is_dir) {
         env.actions.push(Action::Activate { panel: env.panel_id, idx, mods });
     }
     if resp.middle_clicked() {
@@ -827,13 +832,35 @@ pub(crate) fn handle_item(ui: &Ui, resp: &Response, idx: u32, t: &mut Tab, env: 
         let pos = resp.interact_pointer_pos().unwrap_or(resp.rect.left_bottom());
         env.actions.push(Action::CtxMenu { panel: env.panel_id, pos, background: false });
     }
-    let right = resp.drag_started_by(egui::PointerButton::Secondary);
-    if (resp.drag_started_by(egui::PointerButton::Primary) || right) && env.drag.is_none() && !tab::is_computer(&t.path) {
+    if resp.drag_started_by(egui::PointerButton::Primary) && !t.selected.contains(&idx) {
+        // A press held long is no click to egui: it still selects.
+        t.select_only(idx);
+    }
+    if let Some(right) = picked_up(resp).filter(|_| env.drag.is_none() && !tab::is_computer(&t.path)) {
         if !t.selected.contains(&idx) {
             t.select_only(idx);
         }
         *env.drag = Some(Drag::Files { paths: t.selected_paths(), from_panel: env.panel_id, right });
     }
+}
+
+/// Mochi: files are picked up (with the right button: true) once the pointer has gone
+/// further than a click, never by a press merely held: to egui that is a drag as well, and
+/// a slow click on a folder dropped it into whatever came under the pointer. Once for each
+/// press, so a drag called off with the button still down stays off.
+pub fn picked_up(resp: &Response) -> Option<bool> {
+    thread_local!(static LAST: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) });
+    let right = resp.dragged_by(egui::PointerButton::Secondary);
+    if !right && !resp.dragged_by(egui::PointerButton::Primary) {
+        return None;
+    }
+    let far = resp.ctx.options(|o| o.input_options.max_click_dist);
+    let (from, to, at) = resp.ctx.input(|i| (i.pointer.press_origin(), i.pointer.latest_pos(), i.pointer.press_start_time()));
+    if from?.distance(to?) <= far || at.is_none() || LAST.get() == at {
+        return None;
+    }
+    LAST.set(at);
+    Some(right)
 }
 
 /// Selection checkbox for an item: shown on hover, and on selected items during a
@@ -907,8 +934,8 @@ pub(crate) fn drop_target(ui: &Ui, rect: Rect, e: &Entry, env: &mut Env) -> bool
 
 fn paint_item_bg(p: &egui::Painter, r: Rect, selected: bool, cursor: bool, hovered: bool, drop: bool, env: &Env, rad: u8) {
     let pal = env.pal;
-    // Picked rows lift a step, as a dialog's chosen row does; the panel with the keyboard
-    // marks them with the accent's bar, and lifts its cursor's row a little further.
+    // Picked rows take the accent's tint in the panel with the keyboard, its cursor's row a
+    // little more of it; in another panel they lift a step without colour.
     if selected {
         crate::kit::picked(p, r, rad, env.active, cursor && env.active, pal);
     } else if hovered {
@@ -1227,9 +1254,11 @@ fn details(ui: &mut Ui, rect: Rect, t: &mut Tab, env: &mut Env, q: &fuzzy::Query
     }
     let total_w: f32 = cols.iter().map(|c| c.1).sum::<f32>() + pad * 2.0;
     let body = Rect::from_min_max(pos2(rect.left(), rect.top() + header_h), rect.max);
-    let content_w = total_w.max(body.width());
-    // Name column stretches to fill spare width.
-    let spare = (body.width() - total_w).max(0.0);
+    // Name column stretches to fill spare width, and gives way down to 160 points in a
+    // narrow card before the columns run past the card's right edge.
+    let name_w = cols.iter().find(|(c, _)| *c == Column::Name).map_or(300.0, |c| c.1);
+    let spare = (body.width() - total_w).max(-(name_w - 160.0).max(0.0));
+    let content_w = (total_w + spare).max(body.width());
     let col_w = |c: Column, w: f32| if c == Column::Name { w + spare } else { w };
     let computer = tab::is_computer(&t.path);
     let tree = t.tree_active();
@@ -2228,7 +2257,7 @@ fn side_column(ui: &mut Ui, cr: Rect, col: &mut Tab, child: Option<u32>, env: &m
             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &e.name));
             let drop = drop_target(ui, r, e, env);
             // The way down is marked quieter than a selection: the picking happens in the
-            // tab's own column. It lifts as a picked row does, without the accent's bar,
+            // tab's own column. It lifts as a picked row does, without the accent's tint,
             // which is left to the one folder that has the selection.
             if on {
                 crate::kit::picked(ui.painter(), r.shrink2(vec2(3.0, 0.5)), 6, false, false, env.pal);
@@ -2258,8 +2287,7 @@ fn side_column(ui: &mut Ui, cr: Rect, col: &mut Tab, child: Option<u32>, env: &m
                     MiddleClick::OpenInNewTab => Action::NewTab { panel, path, select: None, focus: false },
                 });
             }
-            let right = resp.drag_started_by(egui::PointerButton::Secondary);
-            if (resp.drag_started_by(egui::PointerButton::Primary) || right) && env.drag.is_none() {
+            if let Some(right) = picked_up(&resp).filter(|_| env.drag.is_none()) {
                 *env.drag = Some(Drag::Files { paths: vec![e.path.clone()], from_panel: panel, right });
             }
         }

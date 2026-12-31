@@ -19,7 +19,7 @@ files that follows you from folder to folder.
 - **Folders you can recognise.** Give a folder its own colour and symbol.
 - **Persian and Arabic.** Names read right to left with their letters joined, in the list
   and in the terminal.
-- **Your colours.** Four Catppuccin themes, light and dark, with 14 accents.
+- **Your colours.** Fifteen themes that really differ, ten dark and five light, Catppuccin first, and 14 accents that go with every one of them.
 - **Undo.** Copies and moves run in the background, and you can take them back.
 
 ![Photos as thumbnails in Mochi, with a preview](assets/screenshots/photos.png)

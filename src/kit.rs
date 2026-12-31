@@ -73,7 +73,7 @@ pub fn arrive(ctx: &egui::Context, t: f64, i: usize) -> f32 {
 }
 
 /// What is chosen, quietly: a step from the card towards the text colour. It reads on
-/// every theme, and leaves the accent for the one mark beside it.
+/// every theme, and leaves the accent for what is picked where the keyboard is (`tint`).
 pub fn lift(pal: &Palette) -> Color32 {
     if pal.strong {
         return pal.selected;
@@ -91,13 +91,9 @@ pub fn on_lift(pal: &Palette) -> Color32 {
     if pal.strong { pal.on_sel() } else { pal.text }
 }
 
-/// The chosen row's highlight: `lift`, and a short accent bar at its left edge.
+/// The chosen row's highlight in a dialog: the accent's tint, as a list's picked row has.
 pub fn chosen(p: &egui::Painter, r: Rect, radius: u8, pal: &Palette) {
-    p.rect_filled(r, CornerRadius::same(radius), lift(pal));
-    if !pal.strong {
-        let h = (r.height() - 16.0).clamp(8.0, 18.0);
-        p.rect_filled(Rect::from_center_size(pos2(r.left() + 3.5, r.center().y), vec2(3.0, h)), CornerRadius::same(2), pal.accent);
-    }
+    p.rect_filled(r, CornerRadius::same(radius), if pal.strong { lift(pal) } else { tint(pal, false) });
 }
 
 /// A choice of a few, side by side, with a pill that slides to the one picked. Labels
@@ -659,22 +655,23 @@ pub fn glyph_choice(ui: &mut Ui, id: Id, items: &[(crate::theme::Glyph, &str, &'
     out
 }
 
-/// A picked row in a list: `lift`, and while `mark` the accent's short bar at its left end
-/// (the panel with the keyboard; another panel's selection, or the way down to a folder,
-/// is lifted alone). `more` lifts it a step further: the keyboard's own row among several.
+/// A picked row in a list: while `mark` in the accent's tint (the panel with the keyboard;
+/// another panel's selection, or the way down to a folder, is a plain `lift`). `more` lifts it a step further: the keyboard's own row among several.
 pub fn picked(p: &egui::Painter, r: Rect, radius: u8, mark: bool, more: bool, pal: &Palette) {
-    let fill = if more && !pal.strong { lift(pal).lerp_to_gamma(pal.text, if pal.dark { 0.05 } else { 0.04 }) } else { lift(pal) };
+    let fill = if mark && !pal.strong {
+        tint(pal, more)
+    } else if more && !pal.strong {
+        lift(pal).lerp_to_gamma(pal.text, if pal.dark { 0.05 } else { 0.04 })
+    } else {
+        lift(pal)
+    };
     p.rect_filled(r, CornerRadius::same(radius), fill);
-    if mark && !pal.strong {
-        let h = (r.height() - 14.0).clamp(8.0, 18.0);
-        let bar = if r.width() >= r.height() * 1.6 {
-            Rect::from_center_size(pos2(r.left() + 4.0, r.center().y), vec2(3.0, h))
-        } else {
-            // A tile: the bar lies along its foot.
-            Rect::from_center_size(pos2(r.center().x, r.bottom() - 4.0), vec2(h, 3.0))
-        };
-        p.rect_filled(bar, CornerRadius::same(2), pal.accent);
-    }
+}
+
+/// Mochi: what is picked where the keyboard is: the panel's colour with some of the accent
+/// in it, as the tab and the folder's chip have. The theme's own text reads on it.
+pub fn tint(pal: &Palette, more: bool) -> Color32 {
+    if more { pal.cursor } else { pal.selected }
 }
 
 /// The keyboard's row when nothing is picked: a hairline round it, in the text's colour,
@@ -684,7 +681,9 @@ pub fn cursor_ring(p: &egui::Painter, r: Rect, radius: u8, pal: &Palette) {
 }
 
 /// The quieter colour of the words among figures ("KB", "files", "free", "Today"): a step
-/// back from `c`.
+/// back from `c`. Mochi: only where it stays easy to read: dark words on a light theme
+/// have no room for it, and keep their colour.
 pub fn words_of(c: Color32) -> Color32 {
-    c.gamma_multiply(0.62)
+    let light = c.r() as u32 + c.g() as u32 + c.b() as u32 > 384;
+    if light { c.gamma_multiply(0.85) } else { c }
 }

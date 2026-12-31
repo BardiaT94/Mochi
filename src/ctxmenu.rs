@@ -907,7 +907,7 @@ pub fn draw(app: &mut App, ctx: &egui::Context, st: &mut CtxState) -> bool {
                         };
                         let g = ui.fonts_mut(|f| f.layout_job(job));
                         ui.painter().galley(pos2(x0, r.center().y - g.size().y / 2.0), g, pal.text);
-                        let dimc = if loud { pal.on_sel_dim() } else { pal.text_dim };
+                        let dimc = if sel { pal.on_sel_dim() } else { pal.text_dim };
                         let mut rx = r.right() - 10.0;
                         if !it.children.is_empty() {
                             // The chevron turns as the submenu opens, and a dashed rule sets

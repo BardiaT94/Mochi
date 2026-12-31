@@ -31,13 +31,19 @@ pub const POPUP_R: u8 = 18;
 pub const INNER_R: u8 = 12;
 
 pub const ACCENTS: [&str; 14] = ["Rosewater", "Flamingo", "Pink", "Mauve", "Red", "Maroon", "Peach", "Yellow", "Green", "Teal", "Sky", "Sapphire", "Blue", "Lavender"];
-pub const DEFAULT_ACCENT: &str = "Mauve";
+/// The accent a theme has of itself (Catppuccin's: Mauve).
+pub const DEFAULT_ACCENT: &str = "Theme";
+/// `accent_index` while that is the one.
+pub const OWN: usize = 14;
 
-static ACCENT: AtomicU8 = AtomicU8::new(3);
+static ACCENT: AtomicU8 = AtomicU8::new(OWN as u8);
 
 /// Use the accent called `name` (any case); an unknown name keeps the current one.
 pub fn set_accent(name: &str) {
-    if let Some(i) = ACCENTS.iter().position(|a| a.eq_ignore_ascii_case(name.trim())) {
+    let name = name.trim();
+    if name.eq_ignore_ascii_case(DEFAULT_ACCENT) {
+        ACCENT.store(OWN as u8, Relaxed);
+    } else if let Some(i) = ACCENTS.iter().position(|a| a.eq_ignore_ascii_case(name)) {
         ACCENT.store(i as u8, Relaxed);
     }
 }
@@ -82,34 +88,6 @@ const LATTE: Flavor = Flavor {
     dark: false,
 };
 
-const FRAPPE: Flavor = Flavor {
-    accents: [0xf2d5cf, 0xeebebe, 0xf4b8e4, 0xca9ee6, 0xe78284, 0xea999c, 0xef9f76, 0xe5c890, 0xa6d189, 0x81c8be, 0x99d1db, 0x85c1dc, 0x8caaee, 0xbabbf1],
-    text: 0xc6d0f5,
-    subtext1: 0xb5bfe2,
-    subtext0: 0xa5adce,
-    surface2: 0x626880,
-    surface1: 0x51576d,
-    surface0: 0x414559,
-    base: 0x303446,
-    mantle: 0x292c3c,
-    crust: 0x232634,
-    dark: true,
-};
-
-const MACCHIATO: Flavor = Flavor {
-    accents: [0xf4dbd6, 0xf0c6c6, 0xf5bde6, 0xc6a0f6, 0xed8796, 0xee99a0, 0xf5a97f, 0xeed49f, 0xa6da95, 0x8bd5ca, 0x91d7e3, 0x7dc4e4, 0x8aadf4, 0xb7bdf8],
-    text: 0xcad3f5,
-    subtext1: 0xb8c0e0,
-    subtext0: 0xa5adcb,
-    surface2: 0x5b6078,
-    surface1: 0x494d64,
-    surface0: 0x363a4f,
-    base: 0x24273a,
-    mantle: 0x1e2030,
-    crust: 0x181926,
-    dark: true,
-};
-
 const MOCHA: Flavor = Flavor {
     accents: [0xf5e0dc, 0xf2cdcd, 0xf5c2e7, 0xcba6f7, 0xf38ba8, 0xeba0ac, 0xfab387, 0xf9e2af, 0xa6e3a1, 0x94e2d5, 0x89dceb, 0x74c7ec, 0x89b4fa, 0xb4befe],
     text: 0xcdd6f4,
@@ -127,8 +105,6 @@ const MOCHA: Flavor = Flavor {
 fn flavor(t: ThemeName) -> Option<&'static Flavor> {
     match t {
         ThemeName::Latte => Some(&LATTE),
-        ThemeName::CatppuccinFrappe => Some(&FRAPPE),
-        ThemeName::CatppuccinMacchiato => Some(&MACCHIATO),
         ThemeName::Mocha => Some(&MOCHA),
         _ => None,
     }
@@ -147,54 +123,91 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
 }
 
-/// The accent `i` of the Catppuccin flavour `t` (for the picker's swatches).
-pub fn accent_of(t: ThemeName, i: usize) -> Option<Color32> {
-    flavor(t).map(|f| rgb(f.accents[i % 14]))
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let lum = |c: Color32| {
+        let f = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
-/// Every theme, Catppuccin's flavours first (the picker's order).
+/// `c` moved towards the text until it can be told from the theme's surfaces (3 to 1):
+/// pale accents all but vanish on a light panel.
+fn seen(c: Color32, p: &Palette) -> Color32 {
+    let ok = |c: &Color32| [p.bg, p.panel].iter().all(|b| contrast(*c, *b) >= 3.0);
+    (0..=20).map(|k| mix(c, p.text, k as f32 * 0.05)).find(ok).unwrap_or(p.text)
+}
+
+/// The accent `i` as `p`'s theme shows it: Mocha's hues on a dark theme, Latte's on a light
+/// one. `OWN` (or none): the theme's.
+fn accent_in(i: usize, own: Color32, p: &Palette) -> Color32 {
+    let hues = if p.dark { &MOCHA } else { &LATTE };
+    seen(hues.accents.get(i).map_or(own, |&c| rgb(c)), p)
+}
+
+/// The accent `i` in the theme `t` (for the picker's swatches).
+pub fn accent_of(t: ThemeName, i: usize) -> Color32 {
+    crate::theme::palette_in(t, i).accent
+}
+
+/// Every theme, Catppuccin's two first (the picker's order).
 pub fn themes_first() -> Vec<ThemeName> {
     let mut v = ThemeName::ALL.to_vec();
     v.sort_by_key(|t| !is_catppuccin(*t));
     v
 }
 
-/// Recolour `p` for Mochi: Catppuccin flavours get their tonal roles in the chosen accent;
-/// every other theme keeps its colours, with the backdrop behind its cards made one.
-pub fn restyle(t: ThemeName, p: &mut Palette) {
-    let Some(f) = flavor(t) else {
-        p.sidebar = p.bg;
-        p.chrome = p.bg;
-        return;
-    };
-    let accent = rgb(f.accents[accent_index()]);
-    let (base, surface0) = (rgb(f.base), rgb(f.surface0));
-    p.dark = f.dark;
-    p.bg = rgb(f.crust);
-    p.sidebar = rgb(f.crust);
-    p.chrome = rgb(f.crust);
-    p.panel = base;
-    p.text = rgb(f.text);
-    p.text_dim = rgb(f.subtext0);
-    p.accent = accent;
-    p.danger = rgb(f.accents[4]);
-    if f.dark {
-        // Surface container high for menus; accent containers at increasing strength.
-        p.raised = mix(base, surface0, 0.6);
-        p.hover = surface0;
-        p.border = mix(surface0, rgb(f.surface1), 0.25);
-        p.alt = mix(base, rgb(f.mantle), 0.45);
-        p.row_hover = mix(base, accent, 0.09);
-        p.selected = mix(base, accent, 0.22);
-        p.cursor = mix(base, accent, 0.32);
-    } else {
-        p.raised = mix(base, Color32::WHITE, 0.55);
-        p.hover = mix(base, surface0, 0.6);
-        p.border = surface0;
-        p.alt = mix(base, rgb(f.mantle), 0.5);
-        p.row_hover = mix(base, accent, 0.07);
-        p.selected = mix(base, accent, 0.16);
-        p.cursor = mix(base, accent, 0.25);
+/// The sidebar's card: between the backdrop and the panels, where Catppuccin has mantle.
+fn side_card(bg: Color32, panel: Color32) -> Color32 {
+    mix(bg, panel, 0.55)
+}
+
+/// Recolour `p` for Mochi: the accent chosen (`accent`, see `accent_in`) in every theme, and
+/// what is picked, pointed at and open in its tint, so the list, the tab and the sidebar say
+/// it alike. Catppuccin also gets its tonal roles; other themes keep their colours, with the
+/// backdrop behind the cards made one.
+pub fn restyle(t: ThemeName, accent: usize, p: &mut Palette) {
+    let mut own = p.accent;
+    if let Some(f) = flavor(t) {
+        let (base, surface0) = (rgb(f.base), rgb(f.surface0));
+        own = rgb(f.accents[3]);
+        p.dark = f.dark;
+        p.bg = rgb(f.crust);
+        p.panel = base;
+        p.text = rgb(f.text);
+        // Latte's subtext0 has 3.7 to 1 against the backdrop: too faint for small words.
+        p.text_dim = rgb(if f.dark { f.subtext0 } else { f.subtext1 });
+        p.danger = rgb(f.accents[4]);
+        if f.dark {
+            // Surface container high for menus.
+            p.raised = mix(base, surface0, 0.6);
+            p.hover = surface0;
+            p.border = mix(surface0, rgb(f.surface1), 0.25);
+            p.alt = mix(base, rgb(f.mantle), 0.45);
+        } else {
+            p.raised = mix(base, Color32::WHITE, 0.55);
+            p.hover = mix(base, surface0, 0.6);
+            p.border = surface0;
+            p.alt = mix(base, rgb(f.mantle), 0.5);
+        }
+    }
+    p.chrome = p.bg;
+    p.sidebar = side_card(p.bg, p.panel);
+    p.accent = accent_in(accent, own, p);
+    // High contrast keeps its strong selection.
+    if !p.strong {
+        let (over, picked, more) = if p.dark { (0.09, 0.22, 0.32) } else { (0.07, 0.16, 0.25) };
+        // A bright accent on a dark theme (or a deep one on a light theme) takes less: the
+        // words on it stay easy to read.
+        let tint = |most: f32| {
+            let at = |k: i32| mix(p.panel, p.accent, most * (1.0 - k as f32 * 0.05));
+            (0..14).map(at).find(|c| contrast(p.text, *c) >= 5.5).unwrap_or(at(14))
+        };
+        (p.row_hover, p.selected, p.cursor) = (tint(over), tint(picked), tint(more));
     }
 }
 

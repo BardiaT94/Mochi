@@ -271,7 +271,7 @@ pub fn strip(app: &mut App, ui: &mut Ui) {
                     } else if resp.clicked() {
                         actions.push(Action::Run(show_one(it.path.clone())));
                     }
-                    if resp.drag_started() {
+                    if crate::listing::picked_up(&resp).is_some() {
                         actions.push(Action::Run(drag_one(it.path.clone())));
                     }
                     let tip = it.path.display().to_string();
