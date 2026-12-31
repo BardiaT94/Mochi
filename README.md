@@ -1,28 +1,67 @@
-# Mochi
+<p align="center">
+  <img src="assets/mochi.svg" alt="" width="112">
+</p>
 
-Mochi is a file manager for Linux, Windows and macOS. It has soft Catppuccin colours,
-rounded shapes, two folders side by side when you want them, and a terminal under your
-files that follows you from folder to folder.
+<h1 align="center">Mochi</h1>
 
-![Two folders side by side in Mochi, each with its own preview](assets/screenshots/split.png)
+<p align="center">
+  A calm, good-looking file manager for Linux, Windows and macOS.<br>
+  It searches inside your documents, previews most kinds of files, and is free.
+</p>
 
-## What it does
+<p align="center">
+  <b>Install it on <a href="#windows-10-or-11">Windows</a>, <a href="#linux-x86_64">Linux</a> or <a href="#macos-11-or-newer">macOS</a></b>
+  &nbsp;|&nbsp; <a href="https://github.com/BardiaT94/Mochi/releases/latest">All downloads</a>
+</p>
 
-- **Search that looks everywhere.** Type in the search bar and Mochi searches the folder
-  and everything below it. One switch makes it read inside files too, including PDF,
-  Word, PowerPoint, Excel, OpenDocument and EPUB.
-- **Split panels and tabs.** Open two folders next to each other and drag between them.
-- **Previews.** Pictures, text, code, Markdown, PDF, fonts and more, beside the list.
-- **A terminal in the window.** It opens under your files and goes to the folder you are in.
-- **Git.** See the branch, the history and the changed files. Commit, pull and push from
-  the branch menu.
-- **Folders you can recognise.** Give a folder its own colour and symbol.
-- **Persian and Arabic.** Names read right to left with their letters joined, in the list
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/photos-light.webp">
+  <img src="assets/screenshots/photos-dark.webp" alt="A folder of mountain pictures in Mochi, with the chosen one shown large beside them" width="100%">
+</picture>
+
+Mochi is a small program written in Rust, not a web page in a window. It has no account, no
+advertising and no tracking.
+
+## Find it by what is written in it
+
+<img src="assets/screenshots/search.webp" alt="A search for the words lake house, with the files that hold them listed by folder and the sentence shown beside each name" width="100%">
+
+Type in the search bar and Mochi looks through the folder and everything below it. One
+switch makes it read inside the files too: PDF, Word, PowerPoint, Excel, OpenDocument, EPUB
+and plain text. Each find shows the sentence around your words.
+
+## See it without opening it
+
+<img src="assets/screenshots/document.webp" alt="A Word document shown beside the list of files, with its headings, a list and a table" width="100%">
+
+The preview beside the list shows pictures, documents, Markdown, code, tables, fonts and
+more. Word, Excel and PowerPoint files show their text and tables even on a computer
+without an office program.
+
+## A terminal that follows you
+
+<img src="assets/screenshots/terminal.webp" alt="The source files of a small project with a code preview, and a terminal below them in the same folder" width="100%">
+
+It opens under your files and goes to the folder you are in. For git there is the branch,
+the history and the changed files, and you can commit, pull and push from the branch menu.
+
+## Fifteen themes that really differ
+
+<img src="assets/screenshots/themes.webp" alt="The same window in fifteen themes, ten dark and five light" width="100%">
+
+Ten are dark and five are light. Each has its own accent, and fourteen more go with any of
+them. Mochi can follow your system between light and dark.
+
+## And also
+
+- Two or more folders side by side, and tabs. Drag files from one to the other.
+- Undo for copies, moves, renames and deletes, also after a restart. A file you have worked
+  on since stays where it is.
+- Folders with a color and a symbol of their own, bookmarks and tags.
+- Persian and Arabic names that read right to left with their letters joined, in the list
   and in the terminal.
-- **Your colours.** Fifteen themes that really differ, ten dark and five light, Catppuccin first, and 14 accents that go with every one of them.
-- **Undo.** Copies and moves run in the background, and you can take them back.
-
-![Photos as thumbnails in Mochi, with a preview](assets/screenshots/photos.png)
+- Archives you can open like folders, batch renaming, duplicate search, and a map of what
+  fills your disk.
 
 ## Install
 
@@ -75,8 +114,9 @@ Mochi is not notarized by Apple, so macOS stops it the first time: open it once,
 
 ## Updates
 
-Mochi looks for a new version once a day and offers it in the ⋮ menu. The Microsoft Store
-updates its own copy, and a Linux package can also be updated by your package manager.
+Mochi looks for a new version once a day and offers it in the ⋮ menu. To look right away, open
+**Options > Startup & system > Check for updates**. The Microsoft Store updates its own copy,
+and a Linux package can also be updated by your package manager.
 
 ## Privacy
 
@@ -101,7 +141,7 @@ The Rust package is still called `maia`, so the built file has that name; `--ins
 installs it as `mochi`. [WINDOWS.md](WINDOWS.md) and [MACOS.md](MACOS.md) cover the other
 two systems.
 
-Found a bug or have an idea? [Open an issue](https://github.com/BardiaT94/Mochi/issues).
+Found a bug or have an idea? Please [open an issue](https://github.com/BardiaT94/Mochi/issues).
 
 ## Code signing policy
 
@@ -120,7 +160,7 @@ Mochi began as a fork of [Maia](https://github.com/yappologistic/Maia) by yappol
 and Maia's code is still at its core. The interface, the search, and the Windows and macOS
 versions are Mochi's own.
 
-GPL-3.0-or-later, see [LICENSE](LICENSE). The colours are
+GPL-3.0-or-later, see [LICENSE](LICENSE). The default colors are
 [Catppuccin](https://catppuccin.com)'s. The icons are the
 [Solar](https://github.com/saoudi-h/solar-icons) set by 480 Design, under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Bundled fonts and Rust crates

@@ -94,6 +94,9 @@ jobs:
       - name: Start the app and take a screenshot
         continue-on-error: true
         run: |
+          # Past the welcome, so the picture shows the window itself.
+          mkdir -p "$HOME/Library/Application Support/mochi"
+          echo '{"seen_version":"99.0.0","sidebar_collapsed":["recents"]}' > "$HOME/Library/Application Support/mochi/userdata.json"
           ./target/debug/maia "$HOME" > mac-run.txt 2>&1 &
           sleep 15
           screencapture -x mac-window.png || true
