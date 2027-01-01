@@ -40,6 +40,7 @@
 # Mochi: the README's pictures.
 !/assets/screenshots/
 !/assets/screenshots/*.png
+!/assets/screenshots/*.webp
 
 !/tools/
 /tools/**
